@@ -17,7 +17,9 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
@@ -370,6 +372,40 @@ class TestRead(RelayTestBase):
             with self.assertRaises(relay.RelayError) as cm:
                 relay.fetch_page("http://pub.test/")
         self.assertIn("blocked", str(cm.exception))
+
+    def test_good_websites_are_known_and_others_are_not_opened(self):
+        """Windows gives Python only some root certificates; certifi has all."""
+        relay.site_tls.cache_clear()
+        self.addCleanup(relay.site_tls.cache_clear)
+        full = relay.site_tls()
+        self.assertEqual(full.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(full.check_hostname)
+        self.assertIs(relay.site_tls(), full)
+        try:
+            import certifi
+            want = ssl.create_default_context(cafile=certifi.where())
+            self.assertGreaterEqual(len(full.get_ca_certs()),
+                                    len(want.get_ca_certs()))
+        except ImportError:
+            pass
+        relay.site_tls.cache_clear()
+        with mock.patch.dict(sys.modules, {"certifi": None}):
+            plain = relay.site_tls()                # not installed: as before
+        self.assertEqual(plain.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(plain.check_hostname)
+
+        def liar(conn):
+            raise ssl.SSLCertVerificationError(1, "self-signed certificate")
+        with mock.patch.object(relay, "resolve_public",
+                               return_value="93.184.216.34"), \
+                mock.patch.object(relay._PinnedHTTPSConnection, "connect",
+                                  liar):
+            status, lines = self.text("GET",
+                                      "/read?url=https%3A%2F%2Fpub.test%2F")
+            self.assertEqual((status, lines[0]), (
+                502, "ERR this website cannot prove who it is"))
+            with self.assertRaisesRegex(relay.RelayError, "cannot prove"):
+                relay.open_download("https://pub.test/game.zip")
 
     def test_read_page(self):
         html = ("<html><head><title>Caf\u00e9 News</title>"

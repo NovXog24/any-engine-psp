@@ -47,7 +47,7 @@ Windows only offers the hotspot while the PC itself is online.
 ## 4. Start the relay and fill the memory card
 
 1. Connect the PSP to the PC with the USB cable. On the PSP, choose Settings > USB Connection.
-2. Double-click `start.bat`. The first start gets two small packages into this folder, which takes about a minute.
+2. Double-click `start.bat`. The first start gets three small packages into this folder, which takes about a minute.
 3. If Windows asks whether Python may use the network, allow **private networks**. Do not press Cancel: that writes a rule that blocks Python, and a block always wins.
 4. Answer the questions. Enter means no. You can change your mind later.
 5. Say yes when it offers to put ANY ENGINE on the memory card. Your games and saves are not touched.

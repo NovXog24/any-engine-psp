@@ -14,6 +14,7 @@ Built and used on a Panasonic Toughbook CF-33 (Core i5-6300U, 8 GB, Windows 11).
 | **Python 3.13 or newer** | the encrypted link (`ssl` got pre-shared keys in 3.13). The relay itself uses only the standard library |
 | Pillow | pictures: web, screen, films, covers |
 | `audioop-lts` | the computer's sound on the PSP. Python 3.13 no longer has the module `audioop`; this package brings it back (compared here: the same result as Python 3.12's own) |
+| certifi | downloads from your list. Windows gives Python only the root certificates that something on the computer has needed before, so good websites can be refused; this package brings Mozilla's whole list |
 | Google Chrome, Chromium or Edge | the web |
 | ffmpeg in `PATH` | films, and music that is not MP3 yet |
 | Windows 11 | the computer's screen, its sound, Spotify's window, the Wi-Fi guard. The web without sound, films, chat, games and music use nothing of Windows; the tests run them on Linux. macOS and Windows 10 were never tried |

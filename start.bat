@@ -18,7 +18,7 @@ if not exist relay\relay.py (
   exit /b 1
 )
 if not exist .venv\Scripts\python.exe goto get
-.venv\Scripts\python.exe -c "import PIL, audioop, sys; sys.exit(open('requirements.lock', 'rb').read() != open('.venv/installed.lock', 'rb').read())" >nul 2>&1
+.venv\Scripts\python.exe -c "import PIL, audioop, certifi, sys; sys.exit(open('requirements.lock', 'rb').read() != open('.venv/installed.lock', 'rb').read())" >nul 2>&1
 if not errorlevel 1 goto run
 :get
 echo Looking for Python.
@@ -33,7 +33,7 @@ if not defined PY (
   pause
   exit /b 1
 )
-echo Getting two small packages, one for pictures and one for sound. This takes about a minute.
+echo Getting three small packages: for pictures, for sound, and the list that tells real websites from forged ones. This takes about a minute.
 %PY% -m venv --clear .venv
 if errorlevel 1 goto failed
 .venv\Scripts\python.exe -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary :all: -r requirements.lock

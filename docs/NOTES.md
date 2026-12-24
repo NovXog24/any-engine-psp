@@ -9,6 +9,7 @@
 | **Talking** (hold SQUARE) | built and tested in the emulator and with recordings. **Not yet proven on the real PSP**: no spoken sentence has come from its microphone so far |
 | **`EBOOT.PBP` from `./build.sh`** | the same source, linked in the normal order, with the public names. Checked in the emulator, not on a real PSP |
 | **Server 2.4** (24 December 2026) | runs on a Toughbook CF-33 with Windows 11. This copy is the same program without the author's own settings and names, plus the first start (`relay/first_start.py`) and the switch `web on` |
+| **Kit 6.4.1** (24 December 2026) | app 6.4 and server 2.4 with three repairs on the PC side: root certificates, films that are playing, and programs that change the PSP's own software |
 
 The PSP does **not** run Chrome, Spotify or the AI model. They run on the computer at home; the PSP shows them live, plays their sound and steers them.
 
@@ -64,6 +65,9 @@ there; with `audioop-lts` one Python 3.13 is enough.
    Chrome often creates the file of a canceled download only after it has reported its end. On Linux it always removed that file itself, on Windows not every time.
    Windows looks a big program such as ffmpeg through before its first start after a restart, on the Toughbook for about 25 seconds. The relay starts it once in advance.
    Asking Windows to start an app (`os.startfile`) can take many seconds. And `chmod` closes nothing there: the rights of the folder do that.
+8. **Windows gives Python only some root certificates.** It gets most of them one by one, when a program of its own needs them, and Python never asks for them. On the Toughbook
+   there were 39. With the 26 that were left on a test machine set up like a new PC, all six good websites were refused. GitHub's machines have 410, so no test there ever failed.
+   The package certifi brings Mozilla's list, and `tests/start_check.py` now asks the question without any help from Windows.
 
 ## Measured numbers
 

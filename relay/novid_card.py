@@ -331,9 +331,11 @@ def fetch(folder):
     """The locking library and the typeface, from npm's public registry, and
     only if they are exactly the ones this page was tested with."""
     import urllib.request
+    from relay import site_tls
     os.makedirs(folder, exist_ok=True)
     for name, (url, inside, _) in PARTS.items():
-        with urllib.request.urlopen(url, timeout=60) as r:
+        with urllib.request.urlopen(url, timeout=60,
+                                    context=site_tls()) as r:
             packed = r.read(4 << 20)
         with tarfile.open(fileobj=io.BytesIO(packed), mode="r:gz") as t:
             data = t.extractfile(inside).read()

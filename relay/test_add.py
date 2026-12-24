@@ -143,6 +143,14 @@ class AddGames(unittest.TestCase):
         time.sleep(.6)
         self.assertEqual(len(self.state()["news"]), 2)
 
+    def test_programs_that_change_the_psp_stay_out(self):
+        """one wrong start of such a program and the PSP never starts again"""
+        for title in ("ARK-4 cIPL Flasher", "Chronoswitch Downgrader", "Despertar del Cementerio 8",
+                      "6.20 Permanent Patch", "PRO Update", "idstorage manager"):
+            self.assertTrue(relay.not_a_game(title), title)
+        for title in ("Newton Voyage", "Open Arkanoid", "Noah's Ark", "Darkness"):
+            self.assertEqual(relay.not_a_game(title, "newton_1p5_firmware.zip", "NEWTON_1P5_FIRMWARE"), "", title)
+
     def test_a_game_from_elsewhere_needs_a_tap(self):
         """any website can make a browser save a file without a question"""
         self.state(); time.sleep(.4)
@@ -195,6 +203,30 @@ class AddGames(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.films, "my holiday.mp4")))
         self.ask("POST", body=json.dumps({"take": "my holiday.mp4"}))
         self.assertTrue(os.path.exists(os.path.join(self.films, "my holiday.mp4")))
+
+    def test_a_film_that_plays_is_not_replaced(self):
+        """Windows says no while somebody has it open: it waits for a tap."""
+        self.state(); time.sleep(.4)
+        there = os.path.join(self.films, "The.General.1926.mp4")
+        os.makedirs(self.films, exist_ok=True)
+        with open(there, "wb") as f:
+            f.write(b"old" * 100)
+        real, plays = os.replace, [True]
+        def replace(a, b):
+            if plays[0] and b == there:
+                raise PermissionError(13, "in use")
+            return real(a, b)
+        with mock.patch.object(os, "replace", replace):
+            self.put("The.General.1926.mp4", b"film" * 900, "https://archive.org/details/x")
+            d = self.until(lambda d: d["news"])
+            self.assertIn("playing", d["news"][0]["why"])
+            self.assertIn("The.General.1926.mp4", [o["name"] for o in d["offers"]])
+            self.assertEqual(sorted(os.listdir(self.films)), ["The.General.1926.mp4"])
+            self.assertEqual(os.path.getsize(there), 300)       # the old one is whole
+            plays[0] = False
+            self.ask("POST", body=json.dumps({"take": "The.General.1926.mp4"}))
+            self.assertEqual(os.path.getsize(there), 3600)
+        self.assertEqual(sorted(os.listdir(self.films)), ["The.General.1926.mp4"])
 
     def test_the_psp_gets_it(self):
         self.state(); time.sleep(.4)

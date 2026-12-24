@@ -15,6 +15,9 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import relay                                                    # noqa: E402
+
 PAGE = ("https://huggingface.co/VocaHQ/"
         "sherpa-onnx-nemo-parakeet-tdt-ctc-110m-en-int8/resolve/"
         "43869f73831659dd8b0ccee617ee42474b7aa974/")
@@ -39,7 +42,8 @@ def get(name, size, want, folder=HERE, page=PAGE):
         return
     part, h, done, shown = path + ".part", hashlib.sha256(), 0, -1
     try:
-        with urllib.request.urlopen(page + name, timeout=60) as r, \
+        with urllib.request.urlopen(page + name, timeout=60,
+                                    context=relay.site_tls()) as r, \
                 open(part, "wb") as f:
             while block := r.read(1 << 18):
                 done += len(block)
@@ -61,8 +65,6 @@ def get(name, size, want, folder=HERE, page=PAGE):
 
 def switch_on(folder=os.path.dirname(HERE)):
     """"voice": true in the relay's config.json; a relay that runs notices it."""
-    sys.path.insert(0, folder)
-    import relay
     relay.Config(os.path.join(folder, "config.json")).change({"voice": True})
 
 

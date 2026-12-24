@@ -130,8 +130,8 @@ jobs:
       - name: Is this version out already?
         id: version
         run: |
-          tag="v$(sed -n 's/^#define APP_VERSION "\([0-9.]*\)"$/\1/p' psp-app/src/ui.h)"
-          if [ "$tag" = v ]; then echo "no APP_VERSION in psp-app/src/ui.h"; exit 1; fi
+          tag="v$(sed -n 's/^version: "\([0-9.]*\)"$/\1/p' CITATION.cff)"
+          if [ "$tag" = v ]; then echo "no version in CITATION.cff"; exit 1; fi
           if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --silent 2> /dev/null; then new=no; else new=yes; fi
           printf 'tag=%s\nnew=%s\n' "$tag" "$new" | tee -a "$GITHUB_OUTPUT"
       - if: steps.version.outputs.new == 'yes'

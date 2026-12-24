@@ -9,6 +9,7 @@
 - **You see it.** A note in the corner of the PC's screen says that a PSP is using it. STOP on that note ends it.
 - **The screen hides itself** while Windows is locked, while its secure screen is up, or while a window is open whose title suggests a password. The relay only knows titles: a password in a plain text window is not recognized.
 - **Websites cannot reach your home.** The relay's browser has a profile of its own and opens public `http` and `https` pages only. Private addresses are refused, also inside pages, redirects, frames and WebRTC, and each address is checked again when the connection is made.
+- **Websites must prove who they are.** Downloads, covers and the reading page check a site's certificate and its name, with Mozilla's list of root certificates next to the one of Windows. A site whose certificate is forged, expired or made for another name is refused.
 - **Files from outside are checked.** A download counts only after a press on that website, with limits on number and size. Archives are checked for unsafe paths, links and sizes before they are unpacked. The relay never starts a downloaded file. ffmpeg takes a film or a song only in formats that cannot name other files, so a playlist in disguise opens nothing, and it reads a film only when somebody opens it.
 - **Updates of the app** come only from a folder that you fill yourself. A program from the web or from your own list that calls itself ANY ENGINE is refused, and so is a firmware update.
 - **Quiet logs.** They hold times, sizes and host names, never keys or PINs, and never what was typed, asked or said.
@@ -22,7 +23,7 @@ By itself, the relay contacts one address: `127.0.0.1:11434`, the local AI on th
 
 | When you | It connects to |
 |---|---|
-| start it for the first time, or after an update | `pypi.org` and `files.pythonhosted.org`, for two packages |
+| start it for the first time, or after an update | `pypi.org` and `files.pythonhosted.org`, for three packages |
 | run `add-voice.bat` | the same two, and `huggingface.co` for the speech model |
 | open web pages on the PSP | the sites you open, and what a normal Chrome contacts by itself |
 | use iCloud, or the sites under "Add games" | those sites |

@@ -33,7 +33,7 @@ They are not in this repository, but they are in every built program, so whoever
 |---|---|---|
 | [wpa2psp](https://github.com/Kethen/wpa2psp): `wpa2.c` by @moment0253, who worked out how the PSP's firmware can be taught WPA2; taken from the custom firmware ARK-4 by Acid_Snake (github.com/JoseAaronLopezGarcia); made into a plugin for 6.61 PRO by Kethen | WPA2 on firmware 6.61 | GPL-3.0 |
 | LME custom firmware for 6.61 | running homebrew at all | see its own project |
-| Python, Pillow, `audioop-lts`, numpy, ONNX Runtime | the server | PSF, MIT-CMU, PSF, BSD, MIT |
+| Python, Pillow, `audioop-lts`, certifi, numpy, ONNX Runtime | the server | PSF, MIT-CMU, PSF, MPL-2.0, BSD, MIT |
 | Google Chrome or Chromium, Spotify, ffmpeg, Ollama, Jellyfin | separate programs on the computer | their own |
 | Parakeet TDT-CTC 110M by NVIDIA, int8 for ONNX by VocaHQ | speech to text | CC-BY-4.0 |
 | PPSSPP | a test | GPL-2.0-or-later |

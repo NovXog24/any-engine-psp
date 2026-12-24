@@ -170,6 +170,8 @@ class Arrivals:
             what, title, why = "no", name, ""
             try:
                 if name.lower().endswith(self.films):
+                    offer = offer or {"what": "film",
+                                      "title": self.film_title(name)[:80]}
                     self._film(path, name)
                     what, title = "film", self.film_title(name)
                 elif name.lower().endswith(GAMES[:2]) and \
@@ -194,13 +196,28 @@ class Arrivals:
             os.path.join(self.relay.base, "movies")])[0]
         os.makedirs(top, exist_ok=True)
         to = os.path.join(top, name)
-        if os.path.exists(to) and os.path.getsize(to) == os.path.getsize(path):
+        there = os.path.exists(to)
+        if there and os.path.getsize(to) == os.path.getsize(path):
             return
-        try:                    # the same file in both folders: no space used
-            os.link(path, to)
-        except OSError:
-            shutil.copyfile(path, to + ".part")
-            os.replace(to + ".part", to)
+        if not there:
+            try:                # the same file in both folders: no space used
+                return os.link(path, to)
+            except OSError:
+                pass
+        part = to + ".part"
+        try:
+            shutil.copyfile(path, part)
+            for tries in range(8):      # Windows: a scanner can have it open
+                try:
+                    return os.replace(part, to)
+                except PermissionError:
+                    if tries == 7:
+                        raise self.wrong("the film with this name is playing. "
+                                         "Stop it, then tap here again", 409)
+                    time.sleep(0.1)
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
 
     def state(self, after):
         return {"alone": self.relay.cfg.get("add_by_itself") is True,

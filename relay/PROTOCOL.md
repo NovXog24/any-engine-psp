@@ -231,7 +231,7 @@ its cache. All three share these errors:
 | 415 | `ERR file path too long in game` |
 | 415 | `ERR duplicate file names in zip` |
 | 415 | `ERR zip has a file and a folder with one name` |
-| 502 | `ERR could not reach download source`, `ERR download source returned HTTP <n>`, `ERR download failed`, `ERR download incomplete` |
+| 502 | `ERR could not reach download source`, `ERR download source cannot prove who it is`, `ERR download source returned HTTP <n>`, `ERR download failed`, `ERR download incomplete` |
 
 #### GET /get/manifest?id=<catalog id>
 
@@ -300,6 +300,7 @@ It belongs to the web: `403 ERR web disabled` and `423 ERR locked` as in
 "Remote browser" below. Errors: `400 ERR missing url parameter`,
 `400 ERR only http/https urls allowed`, `400 ERR bad url`, `403 ERR blocked: private or local address`,
 `415 ERR not a text page (<type>)`, `502 ERR cannot resolve host`,
+`502 ERR this website cannot prove who it is`, `502 ERR TLS error talking to site`,
 `502 ERR site returned HTTP <n>`, `502 ERR could not fetch page`,
 `502 ERR too many redirects`.
 

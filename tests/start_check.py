@@ -2,8 +2,8 @@
 
 Then it looks from outside: who gets an answer, what is switched on, and whether a memory card that is set up here
 opens the encrypted link, and no longer does once its key is taken back.
-Windows runs start.bat itself and needs the internet for two small packages. Other systems run the two programs that
-start.bat calls, with the Python that runs this test.
+Windows runs start.bat itself and needs the internet for three small packages and five websites. Other systems run the
+two programs that start.bat calls, with the Python that runs this test.
 """
 import json
 import os
@@ -23,6 +23,17 @@ PORT = 8765
 WINDOWS = os.name == "nt"
 PYTHON = os.path.join(ROOT, ".venv", "Scripts", "python.exe") if WINDOWS else sys.executable
 ASK = b"GET /ping HTTP/1.0\r\n\r\n"
+# A new PC has met few websites, and Windows gives Python only the root certificates of those. Here it gives none.
+SITES = """import ssl
+ssl.enum_certificates = lambda store: []
+import relay
+for site in ("example.com", "www.gutenberg.org", "archive.org", "huggingface.co", "registry.npmjs.org"):
+    try:
+        relay.fetch_page("https://%s/" % site, 20)
+        print(site, "opens")
+    except relay.RelayError as e:
+        print(site, e)
+"""
 
 
 def answer(address="127.0.0.1", data=ASK):
@@ -94,6 +105,9 @@ def look():
     if WINDOWS:
         who = {p: rights(p) for p in (ROOT, CONFIG, PYTHON, os.path.join(ROOT, "start.bat"))}
         check("this folder belongs to this user alone", all(len(w) == 3 and w > {"SY", "BA"} for w in who.values()), who)
+        said = run("-c", SITES)
+        check("websites can prove who they are, also on a new PC", "opens" in said and "TLS" not in said
+              and "prove" not in said, said)
     got = answer()
     check("a stranger on this computer is refused", got and b" 403 " in got.split(b"\n")[0], got)
     said = {a: answer(a) for a in addresses() - {"192.168.137.1"}}

@@ -29,6 +29,7 @@ import base64
 import collections
 import csv
 import datetime
+import functools
 import glob
 import hashlib
 import hmac
@@ -758,9 +759,26 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
                                              self.timeout)
 
 
+@functools.lru_cache(maxsize=1)
+def site_tls():
+    """How a website must prove who it is.
+
+    Windows gives Python only the root certificates that something on this
+    computer has needed before (39 of more than 100 on the author's), so good
+    websites were refused.  Mozilla's list, which comes with certifi, is added
+    where certifi is installed.  The check itself stays as strict as it was."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except (ImportError, OSError):      # ssl.SSLError is an OSError
+        pass
+    return ctx
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, host, port, ip, timeout):
-        self._ae_ctx = ssl.create_default_context()
+        self._ae_ctx = site_tls()
         super().__init__(host, port, timeout=timeout, context=self._ae_ctx)
         self._ae_ip = ip
 
@@ -819,6 +837,8 @@ def fetch_page(url, timeout=15):
             return url, ctype, data
         except RelayError:
             raise
+        except ssl.SSLCertVerificationError:
+            raise RelayError("this website cannot prove who it is", 502)
         except ssl.SSLError:
             raise RelayError("TLS error talking to site", 502)
         except (OSError, http.client.HTTPException):
@@ -857,6 +877,10 @@ def open_download(url, timeout=30):
                     "User-Agent": USER_AGENT, "Accept-Encoding": "identity",
                     "Connection": "close"})
             resp = conn.getresponse()
+        except ssl.SSLCertVerificationError:
+            conn.close()
+            raise RelayError("download source cannot prove who it is",
+                             502) from None
         except (OSError, http.client.HTTPException):
             conn.close()
             raise RelayError("could not reach download source", 502) from None
@@ -958,8 +982,9 @@ def _fetch_json(opener, method, url, headers, body, timeout):
     req = urllib.request.Request(url, data=body, method=method,
                                  headers=headers or {})
     try:
-        with (opener.open if opener else urllib.request.urlopen)(
-                req, timeout=timeout) as r:
+        with (opener.open(req, timeout=timeout) if opener else
+              urllib.request.urlopen(req, timeout=timeout,
+                                     context=site_tls())) as r:
             status, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
@@ -1277,7 +1302,9 @@ NEW_APP = "new-version"          # a line in GAMES that says how to get it
 # PSP together with its key, or a program that changes the PSP's own software.
 APP_FILE = re.compile(r"app:[0-9a-f]{12}:([\w .()+-]{1,80}\.(?:zip|pbp))", re.I)
 NOT_GAMES = re.compile(r"psp.{0,4}update|\bupdate ver|\blme\b|\bcfw\b|"
-                       r"custom firmware|recovery|pro.?update|infinity", re.I)
+                       r"custom firmware|recovery|pro.?update|infinity|"
+                       r"\bark.?4|\bcipl\b|chronoswitch|downgrad|"
+                       r"permanent patch|despertar|idstorage", re.I)
 NOT_FOLDERS = ("LAUNCHER", "UPDATE", "RECOVERY")
 
 
