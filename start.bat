@@ -12,7 +12,8 @@ rem   start.bat screen on       a PSP may see and use this PC's screen (screen o
 setlocal
 cd /d "%~dp0"
 if not exist relay\relay.py (
-  echo The other files are missing. Unpack the whole ZIP into a folder first, then start this file there.
+  echo The other files are missing. Drag the whole folder any-engine out of the ZIP first, into your own
+  echo user folder: C:\Users\ and your name. Then start this file there.
   pause
   exit /b 1
 )

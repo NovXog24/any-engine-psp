@@ -240,7 +240,7 @@ class LinkKeys:
 
 
 class Link:
-    """TLS with a key both sides already have.  wrap() runs the handshake."""
+    """TLS with a key both sides already have."""
 
     def __init__(self, keys):
         self.keys = keys
@@ -262,10 +262,14 @@ class Link:
         return key
 
     def wrap(self, sock):
-        """(protected socket, who it is).  Raises ssl.SSLError / OSError."""
+        """The protected socket.  Nothing has been said on it yet: next comes
+        its do_handshake(), in the same thread, and then who()."""
         self.seen.name = None
-        safe = self.ctx.wrap_socket(sock, server_side=True)
-        return safe, self.seen.name
+        return self.ctx.wrap_socket(sock, server_side=True,
+                                    do_handshake_on_connect=False)
+
+    def who(self):
+        return self.seen.name
 
 
 class Pipe:
@@ -1515,12 +1519,16 @@ def song_command():
             os.path.join(HERE, "novid_song.py"), "here"]
 
 
+startfile = getattr(os, "startfile", None)     # only Windows has it
+
+
 class DeskSource(Source):
     """The whole Toughbook, or one window of it: look, click, scroll, type.
     Spotify's window fills the PSP from left to right; what does not fit in
     comes when the arrow touches the upper or the lower edge."""
     fps, top = DESK_FPS, DESK_TOP
     paused = -99.0                     # when the end of a view paused a song
+    starter = None                     # asks Windows to start Spotify
 
     def __init__(self, share, box, app="", desk=None):
         self.share, self.box_of = share, box       # relay.ScreenShare
@@ -1553,12 +1561,19 @@ class DeskSource(Source):
 
     @staticmethod
     def _start():
-        """Spotify, if it does not run yet."""
-        if os.name == "nt":
+        """Spotify, if it does not run yet.  In a thread of its own: Windows
+        can take many seconds for that, and the PSP must not wait for them.
+        It opens the view anew when it hears nothing for nine."""
+        def ask():
             try:
-                os.startfile("spotify:")
+                startfile("spotify:")
             except OSError:
                 pass
+        busy = DeskSource.starter
+        if startfile is None or busy is not None and busy.is_alive():
+            return
+        DeskSource.starter = threading.Thread(target=ask, daemon=True)
+        DeskSource.starter.start()
 
     def open(self):
         if self.desk is None:
@@ -1867,6 +1882,12 @@ class DeskSource(Source):
 FILMS = (".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".wmv", ".mpg",
          ".mpeg", ".ts", ".ogv", ".flv", ".3gp", ".vob", ".m2ts")
 LATE = 0.12      # the PSP holds this much more sound than picture
+# A playlist can call itself a film, and it names other files for ffmpeg to
+# open, even on other computers.  So only what has its pictures and its sound
+# inside, and nothing from a network.
+ONE_FILE = ("-protocol_whitelist", "file,pipe", "-format_whitelist",
+            "mov,matroska,avi,asf,mpeg,mpegvideo,mpegts,ogg,flv,"
+            "mp3,flac,wav,aac")
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 AHEAD = getattr(subprocess, "HIGH_PRIORITY_CLASS", 0)    # sound never waits
 
@@ -1956,7 +1977,8 @@ class Movies:
         if path not in self.length:
             try:
                 text = subprocess.run(
-                    [self.ffmpeg(), "-hide_banner", "-nostdin", "-i", path],
+                    [self.ffmpeg(), "-hide_banner", "-nostdin", *ONE_FILE,
+                     "-i", path],
                     capture_output=True, timeout=20,
                     creationflags=QUIET).stderr.decode("utf-8", "replace")
             except (OSError, subprocess.TimeoutExpired, TypeError):
@@ -2007,8 +2029,8 @@ class Run:
     def __init__(self, ffmpeg, path, at, rate, sound, fps):
         self.fps = fps
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-               "-hwaccel", "auto", "-ss", "%.2f" % at, "-i", path,
-               "-map", "0:v:0"]
+               "-hwaccel", "auto", "-ss", "%.2f" % at, *ONE_FILE,
+               "-i", path, "-map", "0:v:0"]
         if sound:
             cmd += ["-map", "0:a:0", "-c:a", "adpcm_ima_wav", "-block_size",
                     "1024", "-ar", str(rate), "-ac", "2"]

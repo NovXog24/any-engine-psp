@@ -65,7 +65,7 @@ static int run(int what, long at) {                    /* 0 done and everything 
         cut = at; step = 0;
         str_copy(p_config, sizeof p_config, C_[0]);
         int first = load_config();
-        int lost = strcmp(CFG.relay_key, "PSPRELAY27") ? 1 : strcmp(CFG.relay_ip, "192.168.1.50") || CFG.relay_port != 8765 ? 2 :
+        int lost = strcmp(CFG.relay_key, "TESTKEY234") ? 1 : strcmp(CFG.relay_ip, "192.168.1.50") || CFG.relay_port != 8765 ? 2 :
                    strcmp(CFG.wifi_profile, "HOME NET") ? 3 : !cfg_raw || !strstr(cfg_raw, "my_own_line=keep me") ? 4 : 0;
         if (first) config_save();
         if (what == VOLUME_) CFG.volume = (CFG.volume + 1) % 10;
@@ -91,7 +91,7 @@ static void look(int file, int what, long a, long b) {     /* the next start, a 
 }
 
 int main(int ac, char **av) {
-#define KEEP_ "relay_ip=192.168.1.50\nrelay_port=8765\nrelay_key=PSPRELAY27\nwifi_profile=HOME NET\nwifi=off\nsound=1\nvolume=3\nmy_own_line=keep me\n"
+#define KEEP_ "relay_ip=192.168.1.50\nrelay_port=8765\nrelay_key=TESTKEY234\nwifi_profile=HOME NET\nwifi=off\nsound=1\nvolume=3\nmy_own_line=keep me\n"
     static const char *const FILE_[3] = {"theme=2\n" KEEP_, "theme=1\r\nlook=WHITE SHARDS\r\n" KEEP_, "theme=1\nlook=FOLDWORK\nlook_seen=FOLDWORK\n" KEEP_ "wifi_next=NEW NET\n"};    /* v4, 5.1, 5.2 */
     static const int ROOM[] = {0, 90, 170};
     card = ac > 1 ? atoi(av[1]) : NO_RENAME;

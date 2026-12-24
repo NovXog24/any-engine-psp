@@ -4,7 +4,7 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-  workflow_dispatch:        # by hand: also all tests of the relay on Windows
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -72,7 +72,6 @@ jobs:
           if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { throw 'the rule is still there' }
           exit 0
   relay-on-windows:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -83,6 +82,18 @@ jobs:
         with:
           python-version: "3.13"
       - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: ffmpeg for the films
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $name = 'ffmpeg-9.1-essentials_build'
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          Invoke-WebRequest "https://github.com/GyanD/codexffmpeg/releases/download/9.1/$name.zip" -OutFile $zip
+          $is = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($is -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw "this is another file: $is" }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH "$env:RUNNER_TEMP\$name\bin"
       - run: python tests/run_all.py
   app:
     runs-on: ubuntu-24.04
@@ -105,7 +116,7 @@ jobs:
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [relay, windows, app]
+    needs: [relay, windows, relay-on-windows, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

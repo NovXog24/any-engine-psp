@@ -195,9 +195,11 @@ class TestBasics(RelayTestBase):
 
 
 class TestGet(RelayTestBase):
-    def test_unknown_id_refused(self):
+    def test_no_file_goes_around_the_checks(self):
+        """Older versions passed a file from the catalog on as it came.  Now
+        there is only the way through /get/manifest."""
         with mock.patch.object(relay, "open_download") as od:
-            for path in ("/get?id=nope", "/get", "/get?id=bad1",
+            for path in ("/get?id=ex1", "/get?id=nope", "/get", "/get?id=bad1",
                          "/get?id=https://evil.example/x",
                          "/get?url=https://evil.example/x"):
                 status, lines = self.text("GET", path)
@@ -251,35 +253,6 @@ class TestGet(RelayTestBase):
             with self.assertRaises(relay.RelayError):
                 relay.open_download(url)
 
-    def test_stream_with_content_length(self):
-        blob = bytes(range(256)) * 300
-        fake = FakeDownload(blob, {"Content-Length": str(len(blob))})
-        with mock.patch.object(relay, "open_download",
-                               return_value=fake) as od:
-            status, headers, data = self.req("GET", "/get?id=ex1")
-        od.assert_called_once_with("https://example.invalid/a.zip")
-        self.assertEqual(status, 200)
-        self.assertEqual(data, blob)
-        self.assertEqual(headers["content-length"], str(len(blob)))
-        self.assertEqual(headers["x-ae-name"], "a.zip")
-
-    def test_stream_without_content_length(self):
-        blob = b"PSPDATA" * 1000
-        with mock.patch.object(relay, "open_download",
-                               return_value=FakeDownload(blob, {})):
-            status, headers, data = self.req("GET", "/get?id=ex1")
-        self.assertEqual(status, 200)
-        self.assertEqual(data, blob)
-        self.assertEqual(headers["content-length"], str(len(blob)))
-
-    def test_size_cap(self):
-        fake = FakeDownload(b"", {"Content-Length":
-                                  str(relay.MAX_GET_BYTES + 1)})
-        with mock.patch.object(relay, "open_download", return_value=fake):
-            status, lines = self.text("GET", "/get?id=ex1")
-        self.assertEqual(status, 413)
-        self.assertTrue(lines[0].startswith("ERR "))
-
 
 def fake_dns(mapping):
     def getaddrinfo(host, port, *a, **kw):
@@ -291,6 +264,32 @@ def fake_dns(mapping):
 
 
 class TestRead(RelayTestBase):
+    config_extra = {"web_enabled": True, "pin_popup": False}
+
+    def setUp(self):
+        super().setUp()
+        self.text("POST", "/web/unlock",
+                  body=self.srv.relay.cfg.get("web_pin").encode())
+
+    def test_only_with_the_web_switched_on(self):
+        """A page as text is the web, too: the same switch, the same list and
+        the same PIN.  Nothing is looked up or fetched before that."""
+        change, page = self.srv.relay.cfg.change, "/read?url=http://pub.test/"
+        with mock.patch.object(relay, "fetch_page", return_value=(
+                "http://pub.test/", "text/plain", b"hello")) as fetch:
+            for new, want in (({}, 200), ({"web_enabled": False}, 403),
+                              ({"web_enabled": True,
+                                "web_clients": ["192.0.2.7"]}, 403),
+                              ({"web_clients": []}, 200)):
+                change(new)
+                status, lines = self.text("GET", page)
+                self.assertEqual(status, want, new)
+                if want == 403:
+                    self.assertEqual(lines[0], "ERR web disabled")
+            self.srv.relay.web.unlocked.clear()
+            self.assertEqual(self.text("GET", page)[1][0], "ERR locked")
+            self.assertEqual(fetch.call_count, 2)
+
     def test_ssrf_blocked(self):
         dns = fake_dns({
             "localhost": ["127.0.0.1"], "127.0.0.1": ["127.0.0.1"],
@@ -1206,6 +1205,7 @@ class TestMusic(MusicTestBase):
         for a, b in (("-b:a", "128k"), ("-ar", "44100"), ("-ac", "2"),
                      ("-map_metadata", "0")):
             self.assertEqual(cmd[cmd.index(a) + 1], b)
+        self.assertLess(cmd.index("-format_whitelist"), cmd.index("-i"))
         self.assertTrue(cmd[cmd.index("-i") + 1].endswith("lossless.flac"))
         self.assertTrue(cmd[-1].startswith(
             os.path.join(self.tmp.name, "cache", "music")))
@@ -1250,6 +1250,20 @@ class TestMusic(MusicTestBase):
         self.assertIn("codec_name=mp3", probe)
         self.assertIn("sample_rate=44100", probe)
         self.assertIn("channels=2", probe)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_real_ffmpeg_takes_every_kind(self):
+        for ext in relay.MUSIC_EXTS:
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f",
+                            "lavfi", "-i", "sine=duration=1", "-metadata",
+                            "title=Kind " + ext[1:],
+                            os.path.join(self.mdir, "kind" + ext)],
+                           check=True)
+        t = self.tracks()
+        for ext in relay.MUSIC_EXTS:
+            status, _, data = self.req(
+                "GET", "/music/get?id=" + t["Kind " + ext[1:]][0])
+            self.assertEqual((status, data[:3]), (200, b"ID3"), ext)
 
 
 class TestCover(MusicTestBase):
@@ -1746,6 +1760,51 @@ class TestGameInstall(RelayTestBase):
                          (415, "ERR no EBOOT.PBP in the download"))
         games = os.path.join(self.tmp.name, "cache", "games")
         self.assertEqual(os.listdir(games), [])  # nothing half-installed
+
+    def test_a_catalog_brings_no_app_and_no_firmware(self):
+        """What is refused as a download is refused from a catalog as well,
+        whatever the ZIP, the program in it or the file calls itself."""
+        titled = lambda t: make_pbp(sfo=make_sfo([("TITLE", t)]))
+        game, ours = "only from the Toughbook", "the PSP's own software"
+        rows = (
+            ("a1", "a.zip", make_zip({"PSP/GAME/ANY_ENGINE/EBOOT.PBP":
+                                      self.pbp}), game),
+            ("a2", "b.zip", make_zip({"PSP/GAME/CAVE/EBOOT.PBP":
+                                      titled("ANY Engine v99.9")}), game),
+            ("a3", "c.PBP", titled("any-engine"), game),
+            ("a4", "Any%20Engine-7.PBP", self.pbp, game),
+            ("any-engine", "d.PBP", self.pbp, game),
+            ("a5", "e.zip", make_zip({"PSP/GAME/UPDATE/EBOOT.PBP":
+                                      self.pbp}), ours),
+            ("a6", "f.PBP", titled("PSP(TM) Update ver 6.61"), ours),
+            ("good", "g.zip", self.zip, ""))
+        with open(self.srv.relay.catalog_path, "a", encoding="utf-8") as f:
+            for cid, name, data, _ in rows:
+                url = "https://example.invalid/" + name
+                self.downloads[url] = data
+                f.write("%s,Quiet Cave,Nobody,game,10,%s,EXAMPLE,\n"
+                        % (cid, url))
+        games = os.path.join(self.tmp.name, "cache", "games")
+        for cid, name, _, why in rows:
+            for path in ("/get/manifest?id=%s", "/game/info?id=%s",
+                         "/get/file?path=EBOOT.PBP&id=%s"):
+                status, _, data = self.req("GET", path % cid)
+                self.assertEqual(status, 409 if why else 200, (cid, path))
+                if why:
+                    self.assertIn(why, data.decode())
+            self.assertEqual(len(os.listdir(games)), not why, cid)
+        self.assertEqual(len(self.calls), len(rows))       # once each
+
+    def test_what_was_unpacked_before_that_check(self):
+        self.downloads["https://example.invalid/a.zip"] = self.zip
+        self.assertEqual(self.manifest("ex1")[0], 200)
+        entry = next(r for r in self.srv.relay.catalog() if r["id"] == "ex1")
+        man, d = self.srv.relay.games.peek(entry)
+        with open(os.path.join(d, "manifest.json"), "w") as f:
+            json.dump({k: man[k] for k in ("id", "folder", "files")}, f)
+        self.assertIsNone(self.srv.relay.games.peek(entry))
+        self.assertEqual(self.manifest("ex1")[0], 200)
+        self.assertEqual(len(self.calls), 2)
 
     def test_network_failure_not_remembered(self):
         for _ in range(2):
@@ -2656,6 +2715,40 @@ class TestWebGate(RelayTestBase):
     def enable(self, **extra):
         self.srv.relay.cfg.data.update(web_enabled=True, **extra)
         return self.srv.relay.cfg.get("web_pin")
+
+    def test_a_relay_that_is_closing_starts_no_browser(self):
+        """A PSP came just before the end: that Chrome would stay behind."""
+        web = self.srv.relay.web
+        with mock.patch.object(web, "_start") as start:
+            with web.lock:                     # it is on its way already
+                web.warm()
+                web.down = True
+            for t in threading.enumerate():
+                if t.name == "web-warm":
+                    t.join(10)
+            with self.assertRaisesRegex(relay.RelayError, "closing"):
+                web.ensure()
+        start.assert_not_called()
+
+    def test_files_that_nobody_keeps(self):
+        """They can come after their download is over, and Windows does not
+        remove what a program still has open."""
+        web = self.srv.relay.web
+        new = os.path.join(web.base, "cache", "new")
+        os.makedirs(new, exist_ok=True)
+        for name in ("open", "half.crdownload", "wanted"):
+            with open(os.path.join(new, name), "wb") as f:
+                f.write(b"x")
+        with open(os.path.join(new, "open"), "rb"):
+            for guid in ("open", "half", "late"):
+                web._drop(guid)
+            time.sleep(0.5)
+        with open(os.path.join(new, "late"), "wb") as f:
+            f.write(b"x")
+        end = time.monotonic() + 5
+        while len(os.listdir(new)) > 1 and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(os.listdir(new), ["wanted"])
 
     def test_web_clients(self):
         self.enable(web_clients=["10.9.9.9", "192.168.50.0/24"])

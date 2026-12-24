@@ -29,7 +29,9 @@ Skip this if your PSP already joins WPA2 networks.
 
 ## 2. Unpack
 
-Download [any-engine.zip](https://github.com/NovXog24/any-engine-psp/releases/latest/download/any-engine.zip) and unpack the whole ZIP into a folder of your own, for example `C:\AnyEngine`. The relay keeps its settings and keys in that folder.
+Download [any-engine.zip](https://github.com/NovXog24/any-engine-psp/releases/latest/download/any-engine.zip) and open it. Drag the whole folder `any-engine` out of it into your own user folder: `C:\Users\` and your name.
+
+The place matters, because the relay keeps its settings and keys in that folder. Directly under `C:\` or on another drive, every account of the PC may open it until the first start closes it to them. Documents and Desktop are often copied to OneDrive.
 
 Windows warns about programs from the internet. When you start one of the files, choose *Run*, or *More info* and then *Run anyway*. If Windows refuses to start them at all, delete the folder, right-click the ZIP, choose *Properties*, tick *Unblock*, and unpack it again. The files you double-click are plain text: open them in Notepad to see what they do.
 

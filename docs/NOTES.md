@@ -59,6 +59,10 @@ there; with `audioop-lts` one Python 3.13 is enough.
    4:2:0. The app tries it once and remembers in `picture_chip.txt` if that ended badly.
 6. **TLS without certificates.** Pre-shared keys need about 30 KB of machine code from Mbed TLS and no clock. A PSP's clock is often wrong, so certificates
    would fail there.
+7. **Windows behaves differently from Linux.** Running the server's tests on a real Windows machine showed it. A file that was just written can be refused for a moment.
+   An answer is lost when a connection ends with bytes nobody has read. A thread that waits for a connection sleeps on when another thread shuts it down.
+   Chrome often creates the file of a canceled download only after it has reported its end. On Linux it always removed that file itself, on Windows not every time.
+   Asking Windows to start an app (`os.startfile`) can take many seconds. And `chmod` closes nothing there: the rights of the folder do that.
 
 ## Measured numbers
 
@@ -85,8 +89,8 @@ in the server's log. When somebody at the computer pushed Spotify's window past 
 the server then said goodbye in a way that made the PSP wait for a button. Now the part is cut to the screen, one bad picture never ends a view, and the PSP
 reconnects by itself. `TestScreenPart`, `TestStage` and `TestSpotifyWindow` in `relay/test_novid_live.py` hold the case.
 
-**Doors that were open.** Before this release two AI agents attacked the server on purpose, each with its own set of small programs, about 45 together. What they
-found, worst first, and what is different now:
+**Doors that were open.** Before this release two AI agents attacked the server on purpose, each with its own set of small programs, about 45 together. A third
+one then reviewed the result. What they found, worst first (the last four rows are from the third), and what is different now:
 
 | Before | Now |
 |---|---|
@@ -97,12 +101,16 @@ found, worst first, and what is different now:
 | Plain HTTP and one shared typed key were on by default | Off by default |
 | STOP on the computer's corner note only paused the picture | It ends the view, and the screen stays off |
 | Small archives and pictures could unpack into gigabytes | Limits on size, number and pixels, checked before unpacking |
-| No limit on connections, on the length of a request or on its time | 64 connections, 16 for one address, 64 KB and 15 seconds for a request's head |
+| No limit on connections, on the length of a request or on its time | 16 connections for each device and 64 for all, 64 KB and 15 seconds for a request's head |
 | The first start wrote the pairing key into the log | Keys and PINs are never logged |
 | Removing a PSP left the key of its card page working | `remove` takes both |
 | Pages could reach addresses of this computer or the home network through IPv6, changing DNS answers or WebRTC | Each address is checked again when the connection is made; WebRTC is held back by Chrome's own switch, tested in Chromium 158 and Chrome 159 |
 | Devices shared one memory of the chat, and a recorded answer could be shown again on the card page | One memory for each device; each line carries the number of its visit and its question |
 | Five wrong PINs only cost a short pause | Five minutes, then twice as long each time |
+| A web page as text came through although the web was switched off | The same switch, the same list of devices and the same PIN as for the rest of the web |
+| Four devices in the network, each with 16 connections that said nothing, kept everybody else out, the PC itself included | Places of their own for the PC and for each device that shows its key. Whoever has not shown one shares 32, and a new link has 12 seconds to show it |
+| A program from the owner's own list could pose as a new version of this app or as firmware | The same check as for downloads, before the PSP hears of it |
+| In a folder directly under `C:\`, every account of the PC could read the keys and change the programs | The first start closes the folder to other accounts, and the setup names a better place |
 
 `relay/test_doors.py` holds most of these cases, the others are in `test_novid_live.py`, `test_add.py` and `test_card_page.py`. What is still open is listed in
 [SECURITY.md](../SECURITY.md) under "What it does not protect against".
@@ -114,10 +122,10 @@ found, worst first, and what is different now:
 | `psp-app/test/units.sh` | settings file under power cuts at every byte; is the WPA2 plugin recognised? |
 | `psp-app/test/build_host.sh`, then `python3 psp-app/test/live6.py` | the app's own C code as a Linux program against the real server, a real Chromium and ffmpeg |
 | `PPSSPP=... python3 psp-app/test/emu6.py` | `EBOOT.PBP` in the emulator against the real server |
-| `python tests/run_all.py` | the server: 388 tests in `relay/` and 11 attacks from outside in `tests/test_attacks.py`, which also check what a new installation contacts by itself |
+| `python tests/run_all.py` | the server: 410 tests in `relay/` and 11 attacks from outside in `tests/test_attacks.py`, which also check what a new installation contacts by itself |
 | `python tests/start_check.py` | the first start from a clean folder, the way a person does it, then a look from outside: what is on, who gets an answer, and does a key that was taken back stay out? |
 
-Most of the server's tests stand beside `relay.py` because they read its files from there. The start files for Windows were also tried under Wine with a real Windows Python 3.13.
+Most of the server's tests stand beside `relay.py` because they read its files from there. GitHub runs all of them, and the first start, on Ubuntu and on Windows after every change. Nobody sits at that Windows machine: Spotify, the sound and what is on the desktop are stand-ins there.
 
 ## How it was made
 

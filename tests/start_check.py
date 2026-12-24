@@ -7,6 +7,7 @@ start.bat calls, with the Python that runs this test.
 """
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -64,6 +65,15 @@ def addresses():
     return {a for a in found if not a.startswith("127.")}
 
 
+def rights(path):
+    """Who may do something there, in Windows' own short words: SY is the system, BA the administrators."""
+    with tempfile.TemporaryDirectory() as tmp:
+        at = os.path.join(tmp, "rights")
+        subprocess.run(["icacls", path, "/save", at], check=True, capture_output=True)
+        with open(at, encoding="utf-16-le") as f:
+            return set(re.findall(r";;;([^;)]+)\)", f.read()))
+
+
 def run(*args):
     return subprocess.run([PYTHON, *args], cwd=RELAY, input=b"\n" * 6, capture_output=True, timeout=120).stdout.decode()
 
@@ -81,6 +91,9 @@ def look():
     on = [k for k in ("screen_enabled", "web_enabled", "web_downloads", "voice", "card_page", "shared_key", "add_by_itself")
           if config[k] is not False]
     check("everything is off until somebody says yes", not on and config["link_only"] is True, on)
+    if WINDOWS:
+        who = {p: rights(p) for p in (ROOT, CONFIG, PYTHON, os.path.join(ROOT, "start.bat"))}
+        check("this folder belongs to this user alone", all(len(w) == 3 and w > {"SY", "BA"} for w in who.values()), who)
     got = answer()
     check("a stranger on this computer is refused", got and b" 403 " in got.split(b"\n")[0], got)
     said = {a: answer(a) for a in addresses() - {"192.168.137.1"}}

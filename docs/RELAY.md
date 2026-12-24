@@ -4,13 +4,13 @@ The relay is the program on the PC. `start.bat` starts it, and [the setup](SETUP
 
 ## Switch things on
 
-Everything that a PSP could do to your PC is off until you say yes. Either answer the questions at the first start, or do this. The relay notices a saved `relay\config.json` by itself; it only has to be started again for the port, for folders and for programs.
+The web, the PC's screen, downloads, voice typing and the page for phones are off until you say yes. The chat answers when Ollama runs, and films and music come only from the folders below. Either answer the questions at the first start, or do this. The relay notices a saved `relay\config.json` by itself; it only has to be started again for the port, for folders and for programs.
 
 | You want | Do this |
 |---|---|
 | **Web pages** | `start.bat web on` |
 | **The PC's screen and Spotify's window** | `start.bat screen on` (`screen off` ends it at once). The PSP asks for a 6-digit PIN, and `start.bat show-key` shows it. With `"screen_pin": false` this PSP's own key is enough |
-| **Films** | put them into the folder `relay\movies`, or name your folders in `movie_dirs`. Needs [ffmpeg](https://ffmpeg.org) in `PATH` |
+| **Films** | put them into the folder `relay\movies`, or name your folders in `movie_dirs`. Needs [ffmpeg](https://ffmpeg.org) in `PATH`: `winget install --id Gyan.FFmpeg --exact --source winget`, then start the relay in a new window |
 | **Your own music** | put it into `relay\music`, or name another folder in `music_dir`. Files that are not MP3 need ffmpeg |
 | **The chat with a local AI** | [Ollama](https://ollama.com) on this PC, and the name of any of its models in `local_ai_model` |
 | **Voice typing** | `add-voice.bat`. Then hold SQUARE and talk |

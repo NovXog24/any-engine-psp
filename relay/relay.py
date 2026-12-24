@@ -26,6 +26,7 @@ which speaks JSON to the PSP space inside Silence.
 """
 
 import base64
+import collections
 import csv
 import datetime
 import glob
@@ -66,12 +67,17 @@ DEFAULT_PORT = 8765
 WRAP = 58                          # PSP screen columns for prose
 MAX_BODY = 8 * 1024                # largest request body accepted from the PSP
 CARD_BODY, CARD_SOUND = 64 << 10, 640 << 10      # and from PC-AI.html
-MAX_GET_BYTES = 200 * 1024 * 1024  # /get size cap
+MAX_GET_BYTES = 200 * 1024 * 1024  # largest download from the catalog
 MAX_READ_TEXT = 12 * 1024          # /read text cap
 MAX_READ_HTML = 2 * 1024 * 1024    # raw HTML read from a page before giving up
 MAX_REDIRECTS = 5
 HEAD_SECONDS, HEAD_BYTES = 15, 64 << 10    # the first lines of a request, in all
-MOST_AT_ONCE, MOST_EACH = 64, 16   # connections: from everywhere, one address
+SHAKE_SECONDS = 12                 # until a key has to be shown, in all
+LAST_WORDS = 1.5                   # to read them, before a connection closes
+# Connections at the same time: from this computer, from everybody who has not
+# shown a key yet, from one device, from all devices.
+MOST_HERE, MOST_WAITING, MOST_EACH, MOST_AT_ONCE = 16, 32, 16, 64
+MOST_KNOWN = 64                    # addresses that have shown a key
 HISTORY_TURNS = 12                 # user+assistant pairs kept per conversation
 MAX_CONVERSATIONS = 32
 CLAUDE_MAX_TOKENS = 4000          # thinking + reply; CLAUDE_SYSTEM keeps replies short
@@ -1043,12 +1049,13 @@ def chat_mode(settings):
 
 def only_mine(path, flags):
     """For open(): a new file that nobody else on this computer may read.  (On
-    Windows the folder decides.)"""
+    Windows the folder decides: see lock_others_out in first_start.py.)"""
     return os.open(path, flags, 0o600)
 
 
 def own_folder(path):
-    """A folder that nobody else on this computer may look into."""
+    """A folder that nobody else on this computer may look into.  (On Windows
+    the one around it decides, as above.)"""
     os.makedirs(path, exist_ok=True)
     try:
         os.chmod(path, 0o700)
@@ -1419,7 +1426,7 @@ def parse_sfo(data):
 
 
 def download_to_file(url, dest, cap=None):
-    """Fetch a catalog URL into dest with the same size cap as /get."""
+    """Fetch a catalog URL into dest, up to a size."""
     cap = MAX_GET_BYTES if cap is None else cap
     resp = open_download(url)
     try:
@@ -1721,6 +1728,7 @@ class GameStore:
         except (OSError, ValueError):
             return None
         if not isinstance(man, dict) or man.get("id") != entry["id"] or \
+                man.get("may_come") is not True or \
                 not isinstance(man.get("files"), list) or \
                 not isinstance(man.get("folder"), str):
             return None
@@ -1745,7 +1753,7 @@ class GameStore:
             try:
                 self._build(entry)
             except RelayError as e:
-                if e.status in (413, 415):   # content problem: remember
+                if e.status in (409, 413, 415):   # content problem: remember
                     self.failed[key] = (time.time(), e.status, str(e))
                 raise
             self.failed.pop(key, None)
@@ -1808,10 +1816,16 @@ class GameStore:
                 os.remove(dl)
             else:
                 raise RelayError("download is not a zip or a PBP file", 415)
+            man = {"id": entry["id"], "folder": folder, "files": files,
+                   "may_come": True}       # no manifest without this check
+            why = "" if own else not_a_game(
+                self.title(man, tmp), urllib.parse.unquote(os.path.basename(
+                    urllib.parse.urlsplit(entry["url"]).path)), folder)
+            if why:
+                raise RelayError(why, 409)
             with open(os.path.join(tmp, "manifest.json"), "w",
                       encoding="utf-8") as f:
-                json.dump({"id": entry["id"], "folder": folder,
-                           "files": files}, f)
+                json.dump(man, f)
             if os.path.exists(final):
                 shutil.rmtree(final, ignore_errors=True)
             swap(tmp, final)
@@ -1861,13 +1875,7 @@ class GameStore:
             known = self.peek(entry)
             try:
                 man, d = self.prepare(entry)
-                sfo = {}
-                try:
-                    sfo = parse_sfo(pbp_read(self.eboot(man, d), "PARAM.SFO",
-                                             MAX_SFO_BYTES))
-                except (OSError, ValueError, struct.error, TypeError):
-                    pass
-                title = one_line(str(sfo.get("TITLE") or ""), 60)
+                title = self.title(man, d)
                 why = not_a_game(title, name, man["folder"])
                 if why:
                     if not known:
@@ -1924,6 +1932,15 @@ class GameStore:
     def eboot(self, man, d):
         f = self.find(man, ["EBOOT.PBP"])
         return self.stored(d, f) if f else None
+
+    def title(self, man, d):
+        """What the game calls itself, "" when it does not say."""
+        try:
+            sfo = parse_sfo(pbp_read(self.eboot(man, d), "PARAM.SFO",
+                                     MAX_SFO_BYTES))
+        except (OSError, ValueError, struct.error, TypeError):
+            return ""
+        return one_line(str(sfo.get("TITLE") or ""), 60)
 
     def icon0(self, entry):
         """ICON0.PNG of an already-downloaded game, else None."""
@@ -3552,6 +3569,7 @@ class Music:
             os.makedirs(self.cache_dir, exist_ok=True)
             tmp = cached + ".part"
             cmd = [ffmpeg, "-nostdin", "-v", "error", "-y",
+                   *live.ONE_FILE,
                    "-i", t["path"], "-vn", "-map_metadata", "0",
                    "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100",
                    "-ac", "2", "-id3v2_version", "3", "-write_id3v1", "1",
@@ -4833,6 +4851,7 @@ class WebBrowser:
         self.presses = {}         # website -> [last press there, files left]
         self.opening, self.direct = False, -1e9
         self.told_off, self.load_lock = ("", -1e9), threading.Lock()
+        self.rest, self.sweeping = {}, False   # what nobody keeps: until when
         self.relay_port = 0
         self.lock = threading.RLock()        # Chrome lifecycle + tab stack
         self.state_lock = threading.Lock()   # idle / lock bookkeeping
@@ -4977,6 +4996,8 @@ class WebBrowser:
     def ensure(self):
         """Start Chrome if needed (first use, idle stop, crash)."""
         with self.lock:
+            if self.down:                 # or it would stay behind alone
+                raise RelayError("the relay is closing", 503)
             if self.running():
                 if self.asleep:
                     try:
@@ -5637,17 +5658,38 @@ class WebBrowser:
             pass
 
     def _drop(self, guid):
-        """What is left of a download that nobody keeps."""
-        path = os.path.join(self.base, "cache", "new", os.path.basename(
-            str(guid)))
-        for _ in range(3):
+        """Nobody keeps this download.  Its file can appear after Chrome has
+        told its end, and on Windows it can be held open for a while: one
+        thread looks after all of them, for a minute."""
+        with self.load_lock:
+            self.rest[os.path.basename(str(guid)).split(".")[0]] = \
+                time.monotonic() + 60
+            if self.sweeping:
+                return
+            self.sweeping = True
+        threading.Thread(target=self._sweep, daemon=True).start()
+
+    def _sweep(self):
+        new = os.path.join(self.base, "cache", "new")
+        while True:
+            with self.load_lock:
+                now = time.monotonic()
+                rest = self.rest = {} if self.down else {
+                    n: end for n, end in self.rest.items() if end > now}
+                self.sweeping = bool(rest)
+            if not rest:
+                return
             try:
-                os.remove(path)
-                return
-            except FileNotFoundError:
-                return
-            except OSError:                # Chrome still has it open
-                time.sleep(0.2)
+                names = os.listdir(new)
+            except OSError:
+                names = []
+            for name in names:
+                if name.split(".")[0] in rest:
+                    try:
+                        os.remove(os.path.join(new, name))
+                    except OSError:
+                        pass
+            time.sleep(0.2)
 
     def _load(self, guid, what, *more):
         name = self.loads.get(guid, {}).get("name", "")
@@ -5660,8 +5702,7 @@ class WebBrowser:
         state, got = params.get("state"), params.get("receivedBytes") or 0
         if load is None:
             if state != "inProgress":      # refused
-                threading.Thread(target=self._drop, args=(guid,),
-                                 daemon=True).start()
+                self._drop(guid)
             return
         total = params.get("totalBytes") or 0
         if state == "inProgress":
@@ -7035,13 +7076,29 @@ class Relay:
         return e
 
 
+def in_steps(sock, end, what, gone):
+    """what(), which waits for the other side, but not longer than `end`.  Now
+    and then it looks whether this connection has lost its place: Windows lets
+    a thread wait on when another one shuts its connection down."""
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("too slow")
+        sock.settimeout(min(left, 0.25))
+        try:
+            return what()
+        except TimeoutError:
+            if gone(sock):
+                raise
+
+
 class Incoming(io.RawIOBase):
     """What a connection sends.  The first lines of a request have to be there
     after HEAD_SECONDS in all, and a body in the time its size may take:
     whoever sends a byte now and then would else keep its place for hours."""
 
-    def __init__(self, sock, timeout):
-        self.sock, self.usual = sock, timeout
+    def __init__(self, sock, timeout, gone):
+        self.sock, self.usual, self.gone = sock, timeout, gone
         self.until(HEAD_SECONDS, HEAD_BYTES)
 
     def until(self, seconds, most):
@@ -7057,11 +7114,10 @@ class Incoming(io.RawIOBase):
     def readinto(self, into):
         if self.end is None:
             return self.sock.recv_into(into)
-        wait = self.end - time.monotonic()
-        if wait <= 0 or self.left <= 0:
-            raise TimeoutError("too slow or too much")
-        self.sock.settimeout(min(wait, self.usual))
-        n = self.sock.recv_into(into)
+        if self.left <= 0:
+            raise TimeoutError("too much")
+        n = in_steps(self.sock, min(self.end, time.monotonic() + self.usual),
+                     lambda: self.sock.recv_into(into), self.gone)
         self.left -= n
         return n
 
@@ -7074,7 +7130,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        old, self.incoming = self.rfile, Incoming(self.connection, self.timeout)
+        old, self.incoming = self.rfile, Incoming(
+            self.connection, self.timeout, self.server.gone)
         self.rfile = io.BufferedReader(self.incoming)
         old.close()
 
@@ -7174,6 +7231,9 @@ class Handler(BaseHTTPRequestHandler):
                     given.encode("utf-8", "ignore"), want.encode("utf-8")):
                 time.sleep(0.5)  # slow down key guessing
                 self.err(403, "forbidden: bad or missing X-AE-Key")
+                return False
+            if not self.server.shown(self.connection, ip):
+                self.err(503, "too many connections")
                 return False
         if ip not in ("127.0.0.1", self.connection.getsockname()[0]):
             self.server.relay.psp_seen = (       # not a test on this laptop
@@ -7443,6 +7503,9 @@ class Handler(BaseHTTPRequestHandler):
             relay_.cards.both(ident)       # a card on the list, before it may
             d, sound = relay_.cards.take(  #   send half a megabyte
                 ident, self.read_body(CARD_SOUND if spoken else CARD_BODY))
+            if not self.server.shown(self.connection, ident):
+                self.card_head(503)
+                return
             if d.get("ready") is True and not spoken:
                 CardTalk(self, relay_.cards, ident, d).send("done")
                 relay_.claude.warm(ident)  # only for a page that has the key
@@ -7614,66 +7677,6 @@ class Handler(BaseHTTPRequestHandler):
                                    r["license_note"]]))
         self.ok("\n".join(lines))
 
-    def ep_get(self, q):
-        cid = (q.get("id") or [""])[0]
-        entry = next((r for r in self.server.relay.catalog()
-                      if r["id"] == cid), None)
-        if entry is None:
-            raise RelayError("unknown catalog id", 404)
-        resp = open_download(entry["url"])
-        try:
-            name = os.path.basename(urllib.parse.urlsplit(
-                resp.geturl() if hasattr(resp, "geturl") else entry["url"]
-            ).path)
-            name = re.sub(r"[^A-Za-z0-9_.-]", "_", name)[:48] or cid
-            length = None
-            try:
-                raw_len = resp.headers.get("Content-Length")
-                if raw_len is not None and \
-                        not resp.headers.get("Content-Encoding"):
-                    length = int(raw_len)
-            except (ValueError, AttributeError):
-                length = None
-            if length is not None and length > MAX_GET_BYTES:
-                raise RelayError("file too large (cap 200 MB)", 413)
-            if length is not None and length >= 0:
-                self._send_file_headers(length, name)
-                left = length
-                while left > 0:
-                    chunk = resp.read(min(65536, left))
-                    if not chunk:
-                        break  # upstream died: PSP sees a short body
-                    self.wfile.write(chunk)
-                    left -= len(chunk)
-                self.close_connection = True
-                return
-            # Unknown length: spool on the laptop so we can send an exact
-            # Content-Length to the PSP.
-            with tempfile.TemporaryFile() as tmp:
-                total = 0
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > MAX_GET_BYTES:
-                        raise RelayError("file too large (cap 200 MB)", 413)
-                    tmp.write(chunk)
-                tmp.seek(0)
-                self._send_file_headers(total, name)
-                while True:
-                    chunk = tmp.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-        except (http.client.HTTPException, urllib.error.URLError):
-            raise RelayError("download failed", 502)
-        finally:
-            try:
-                resp.close()
-            except Exception:
-                pass
-
     def _send_file_headers(self, length, name):
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
@@ -7683,6 +7686,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def ep_read(self, q):
+        self.web_gate()
         url = (q.get("url") or [""])[0].strip()
         if not url:
             raise RelayError("missing url parameter", 400)
@@ -8242,7 +8246,6 @@ ROUTES = {
     ("GET", "/ai"): Handler.ep_ai,
     ("POST", "/claude/reset"): Handler.ep_claude_reset,
     ("GET", "/catalog"): Handler.ep_catalog,
-    ("GET", "/get"): Handler.ep_get,
     ("GET", "/read"): Handler.ep_read,
     ("GET", "/music/list"): Handler.ep_music_list,
     ("GET", "/music/get"): Handler.ep_music_get,
@@ -8279,13 +8282,31 @@ ROUTES = {
 }
 
 
+THIS_PC = "127.0.0.1"
+
+
+class Place:
+    """One connection.  `of` says whose it is: THIS_PC, the device that showed
+    its key, or None as long as nobody showed one."""
+
+    def __init__(self, request, ip, of):
+        self.request = self.sock = request       # sock: with TLS around it
+        self.ip, self.of = ip, of
+
+
 class RelayServer(ThreadingHTTPServer):
+    """Nobody without a key can keep the others out.  This computer has places
+    of its own, and so has every device from the moment it shows its key.
+    Everybody else waits in one room, and not for long.  When that is full,
+    a newcomer gets the place of the address that holds the most of them,
+    and only at last that of an address that has shown a key before."""
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # there it lets others share the port
     request_queue_size = MOST_AT_ONCE
 
     def __init__(self, *args, **more):
-        self.places, self.placing = {}, threading.Lock()
+        self.places, self.placing = {}, threading.Lock()   # oldest first
+        self.known = {}                    # addresses that have shown a key
         super().__init__(*args, **more)
 
     def server_bind(self):
@@ -8320,62 +8341,143 @@ class RelayServer(ThreadingHTTPServer):
         except OSError:                    # gone already
             return False
 
+    def handle_error(self, request, client_address):
+        """A connection that breaks off is no fault of this program."""
+        if not isinstance(sys.exception(), OSError):
+            super().handle_error(request, client_address)
+
     def process_request(self, request, client_address):
-        ip = client_address[0]
-        with self.placing:
-            n = self.places.get(ip, 0)
-            full = n >= MOST_EACH or sum(self.places.values()) >= MOST_AT_ONCE
-            if not full:
-                self.places[ip] = n + 1
-        if full:
+        if not self._enter(request, client_address[0]):
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:              # no thread to be had
-            self._leaves(ip)
+            self._leave(request)
             raise
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._leaves(client_address[0])
+            self._leave(request)
 
-    def _leaves(self, ip):
+    def _enter(self, request, ip):
+        """A place for this connection.  False when there is none."""
+        here = ip in (THIS_PC, request.getsockname()[0])
+        new, goes = Place(request, ip, THIS_PC if here else None), None
         with self.placing:
-            n = self.places.pop(ip, 1) - 1
-            if n > 0:
-                self.places[ip] = n
+            room = [p for p in self.places.values() if p.of == new.of]
+            if here and len(room) >= MOST_HERE:
+                return False
+            if not here and len(room) >= MOST_WAITING:
+                room.append(new)
+                crowd = collections.Counter(p.ip for p in room)
+                goes = max(room, key=lambda p: (    # the first, so the oldest
+                    p.ip not in self.known, crowd[p.ip]))
+                if goes is new:
+                    return False
+                del self.places[goes.request]
+            self.places[request] = new
+        if goes:
+            try:                           # its thread sees it: in_steps
+                socket.socket.shutdown(goes.sock, socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return True
+
+    def gone(self, sock):
+        """This connection has lost its place to another one."""
+        with self.placing:
+            return all(p.sock is not sock for p in self.places.values())
+
+    def _leave(self, request):
+        with self.placing:
+            self.places.pop(request, None)
+
+    def shown(self, sock, who):
+        """This connection has shown the key of a device: from now on it has
+        one of that device's places.  False when they are all taken, or when
+        its own is gone already."""
+        with self.placing:
+            place = next((p for p in self.places.values() if p.sock is sock),
+                         None)
+            if place is None or place.of is not None:
+                return place is not None
+            self.known.pop(place.ip, None)           # the newest stands last
+            self.known[place.ip] = True
+            if len(self.known) > MOST_KNOWN:
+                del self.known[next(iter(self.known))]
+            of = [p.of for p in self.places.values() if p.of not in (
+                None, THIS_PC)]
+            if len(of) >= MOST_AT_ONCE or of.count(who) >= MOST_EACH:
+                return False
+            place.of = who
+            return True
 
     def finish_request(self, request, client_address):
         """In the connection's own thread.  A first byte of 0x16 starts the
         protected link (TLS 1.2 with this device's key)."""
-        link = self.relay.link
-        if link is None or not client_allowed(client_address[0]):
+        link, ip = self.relay.link, client_address[0]
+        if link is None or not client_allowed(ip):
             return super().finish_request(request, client_address)
-        request.settimeout(12)
+        end = time.monotonic() + SHAKE_SECONDS
         try:
-            first = request.recv(1, socket.MSG_PEEK)
-            if first != b"\x16":
-                return super().finish_request(request, client_address)
+            first = in_steps(request, end, lambda: request.recv(
+                1, socket.MSG_PEEK), self.gone)
+        except OSError as e:
+            return self.not_in(request, ip, e)
+        if first != b"\x16":
+            return super().finish_request(request, client_address)
+        safe = None
+        try:
             request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF,
                                live.SENDBUF)
             request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            safe, who = link.wrap(request)
-        except (OSError, ValueError) as e:  # a wrong key ends here
-            self.not_in(request, client_address[0], e)
-            return None
-        try:
+            safe = link.wrap(request)
+            place = self.places.get(request)
+            if place is None:              # somebody else has it by now
+                return None
+            place.sock = safe
+            try:
+                in_steps(safe, end, safe.do_handshake, self.gone)
+            except (OSError, ValueError) as e:       # a wrong key ends here
+                return self.not_in(safe, ip, e)
+            who = link.who()
+            if who is not None and not self.shown(
+                    safe, ip if who == "pair" else who):
+                return None
             safe.novid_who = who
             super().finish_request(safe, client_address)
         finally:
-            safe.close()
+            if safe is not None:
+                self.let_go(safe)
+                safe.close()
 
+    def let_go(self, sock):
+        """The other side gets the time to read the last words: why it may
+        not come in, or why its view ends.  Windows throws them away when a
+        connection is closed while bytes lie there that nobody has read.
+        This takes no place of its device: it waits with the strangers."""
+        with self.placing:
+            for p in self.places.values():
+                if p.sock is sock:
+                    p.of = None
+        plain = socket.socket              # past the TLS, which is over
+        end, more = time.monotonic() + LAST_WORDS, HEAD_BYTES
+        try:
+            plain.shutdown(sock, socket.SHUT_WR)
+            while more > 0:
+                n = len(in_steps(sock, end, lambda: plain.recv(sock, 4096),
+                                 self.gone))
+                more = more - n if n else 0
+        except (OSError, ValueError):
+            pass
 
-    def not_in(self, request, ip, why):
-        """A protected link that did not come about: into the log, and the
-        other side gets the time to read why."""
+    def not_in(self, sock, ip, why):
+        """A protected link that did not come about, for the log."""
+        if self.gone(sock):
+            return
         text = str(getattr(why, "reason", None) or why).upper()
         what = "its key is not on the list" if "IDENTITY" in text else \
             "its key is wrong" if "RECORD" in text or "DECRYPT" in text else \
@@ -8387,13 +8489,6 @@ class RelayServer(ThreadingHTTPServer):
             seen[(ip, what)] = now
             self.failed = seen
             self.relay.note("%s was not let in: %s" % (ip, what))
-        try:
-            request.settimeout(1.0)
-            end = now + 1.5
-            while request.recv(4096) and time.monotonic() < end:
-                pass
-        except (OSError, ValueError):
-            pass
 
 
 def make_server(config_path, host="0.0.0.0", port=None, catalog_path=None,

@@ -33,7 +33,7 @@ import relay                                                    # noqa: E402
 import test_novid_live as t                                     # noqa: E402
 
 # Every address of the relay. A new one fails the first test until somebody has decided who may use it.
-GET = """/ping /ai /catalog /get /read /music/list /music/get /cover /spotify/now /spotify/playlists /get/manifest /get/file
+GET = """/ping /ai /catalog /read /music/list /music/get /cover /spotify/now /spotify/playlists /get/manifest /get/file
 /game/info /web/frame /web/state /live /movies /voice /card/file /sites /screen/state /screen/frame""".split()
 POST = """/claude /claude/reset /spotify/play /spotify/pause /spotify/next /spotify/prev /spotify/playlist /web/open /web/click
 /web/scroll /web/type /web/key /web/back /web/forward /web/reload /web/mode /web/unlock""".split()

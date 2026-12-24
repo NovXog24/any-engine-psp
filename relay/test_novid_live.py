@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -36,21 +37,25 @@ live = relay.live
 KEY = base.KEY
 
 
+def psk_client(identity, key):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.set_ciphers("PSK-CHACHA20-POLY1305")
+    ctx.set_psk_client_callback(lambda hint: (identity, key))
+    return ctx
+
+
 class Psp:
     """The PSP's end of the link."""
 
-    def __init__(self, port, identity=None, key=None):
+    def __init__(self, port, identity=None, key=None, source="127.0.0.1"):
         import hashlib
         if identity is None:
             identity, key = "pair", hashlib.pbkdf2_hmac(
                 "sha256", KEY.encode(), live.PAIR_SALT, live.PAIR_ROUNDS)
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-        ctx.set_ciphers("PSK-CHACHA20-POLY1305")
-        ctx.set_psk_client_callback(lambda hint: (identity, key))
-        raw = socket.create_connection(("127.0.0.1", port), timeout=10)
-        self.sock = ctx.wrap_socket(raw)
+        raw = socket.create_connection(("127.0.0.1", port), 10, (source, 0))
+        self.sock = psk_client(identity, key).wrap_socket(raw)
         self.sock.settimeout(10)
         self.data = b""
         self.pictures, self.stills, self.sounds = [], 0, []
@@ -464,6 +469,18 @@ class TestView(LinkTestBase):
         self.assertEqual(p.bye, "the end")
         self.assertTrue(view.ended.wait(5))
         self.assertTrue(sound.over)
+
+    def test_the_last_words_arrive(self):
+        """Also when the PSP still says something that nobody reads now."""
+        p, view = self.start(Still())
+        p.until(lambda: p.pictures)
+        p.do("end")
+        self.assertTrue(view.done.wait(5))
+        for i in range(50):
+            p.point(i, i, 0)
+        self.assertTrue(p.until(lambda: p.bye is not None, 5))
+        self.assertEqual(p.bye, "the end")
+        self.assertEqual(p.sock.recv(1), b"")      # an end, not a reset
 
     def test_still_picture_gets_sharp(self):
         source = Still()
@@ -1026,8 +1043,7 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
         web = self.srv.relay.web
         p = self.view()
         self.assertFalse(web.muted)
-        args = read("/proc/%d/cmdline" % web.proc.pid)
-        self.assertNotIn(b"--mute-audio", args)
+        self.assertNotIn("--mute-audio", web.proc.args)
         q = self.view("/moving")               # the same PSP opens it again
         self.assertTrue(p.until(lambda: p.bye is not None, 8))
         self.assertEqual(p.bye, "opened again")
@@ -1076,6 +1092,7 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
             web.reap()
         self.assertFalse(web.running())
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
     def test_what_the_owner_starts_has_sound(self):
         """A film that starts silent is heard after play or full screen;
         and the film fills the screen, not the larger decoration behind it."""
@@ -1282,7 +1299,8 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
         press()
         self.titled(p, "self")
         got("by itself")
-        self.assertEqual((names(), os.listdir(new)), ([], []))
+        self.assertEqual(names(), [])
+        self.assertTrue(p.until(lambda: not os.listdir(new), 8))
         press()                                # now on that page
         got("|game|")
         self.assertEqual(names(), ["Wanted"])
@@ -1303,7 +1321,9 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
         got("only 3 files for one press")
         p.step(1.5)
         self.assertLessEqual(len(kept) - before, 3)
-        self.assertEqual((os.listdir(new), web.loads), ([], {}))
+        p.do("open " + self.url("/"))          # that page never stops itself
+        self.assertTrue(p.until(lambda: not os.listdir(new) and not web.loads,
+                                8), (os.listdir(new), web.loads))
 
     def test_what_a_website_may_bring(self):
         """No false version of the app, and nothing that a double click
@@ -1320,8 +1340,13 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
             "/book.pdf": (b"%PDF-" + b"x" * 99, "application/octet-stream")})
         r = self.srv.relay
         r.games.kept = os.path.join(self.tmp.name, "kept")
-        down = os.path.join(os.path.dirname(r.base), "downloads")
-        self.addCleanup(shutil.rmtree, down, True)
+        new = os.path.join(r.base, "cache", "new")
+        r.base = os.path.join(self.tmp.name, "relay")      # downloads: beside
+        down = os.path.join(self.tmp.name, "downloads")    # that folder
+        names = {path: path[1:] for path in Site.pages}
+        if os.name == "nt":                # Chrome itself is careful there
+            names.update({"/look.lnk": "look.download",
+                          "/desktop.ini": "_desktop.ini"})
         p = self.view()
         for path, word in (("/EBOOT.PBP", "only from the Toughbook"),
                            ("/any-engine-7.PBP", "only from the Toughbook"),
@@ -1330,17 +1355,17 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
                            ("/desktop.ini", "|file|"), ("/book.pdf", "|file|")):
             p.do("open " + self.url(path))
             self.assertTrue(p.until(lambda: word in p.state.get("got", "") and
-                                    p.state["got"].endswith(path[1:]), 10),
+                                    p.state["got"].endswith(names[path]), 10),
                             (path, p.state, p.said))
-        self.assertEqual(sorted(os.listdir(down)), [
-            "book.pdf", "desktop.ini.blocked", "look.lnk.blocked",
-            "setup.exe.blocked"])
+        self.assertEqual(sorted(os.listdir(down)), sorted([
+            "book.pdf", names["/desktop.ini"] + ".blocked",
+            names["/look.lnk"] + ".blocked", "setup.exe.blocked"]))
         self.assertEqual(os.listdir(r.games.kept), [])
         self.assertEqual(r.newer_app("ANY ENGINE 6.4"), "")
         self.assertNotIn(b"99.9", self.psp().ask("GET", "/catalog")[1])
         with self.assertRaises(relay.RelayError):
             r.entry("any-engine-99-9-aaaaaa")
-        self.assertEqual(os.listdir(os.path.join(r.base, "cache", "new")), [])
+        self.assertEqual(os.listdir(new), [])
 
 
 def tiny_pbp(title="Great Game"):
@@ -1434,6 +1459,43 @@ class TestMovies(LinkTestBase):
             q = self.psp()
             q.live("src=movie&id=" + ident)
             self.assertTrue(q.until(lambda: int(q.state.get("at", 0)) >= 22))
+
+    def make(self, path, *how):
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+             "testsrc2=s=128x96:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2",
+             *how, path], check=True)
+
+    def test_every_kind_of_film_opens(self):
+        free = "-c:v libvpx -c:a libopus"
+        how = {".webm": free, ".ogv": free, ".3gp": "-c:v libx264 -c:a aac"}
+        for kind in live.FILMS:
+            path = os.path.join(self.films, "film" + kind)
+            self.make(path, *how.get(kind, "").split())
+            seconds, sound = self.srv.relay.movies.measure(path)
+            self.assertIn(seconds, (1, 2), kind)
+            self.assertTrue(sound, kind)
+
+    def test_a_playlist_is_no_film(self):
+        """It names other files for ffmpeg to open, and on Windows these may
+        lie on another computer.  Here they lie in another folder."""
+        away = os.path.join(self.tmp.name, "away").replace("\\", "/")
+        os.mkdir(away)
+        self.make(away + "/list.mpd", "-g", "25", "-f", "dash")
+        with open(away + "/list.mpd", encoding="utf-8") as f:
+            text = re.sub(r"(<Period [^>]*>)", lambda m: "%s<BaseURL>%s/"
+                          "</BaseURL>" % (m[1], away), f.read(), count=1)
+        path = os.path.join(self.films, "film.mp4")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        would = subprocess.run(["ffmpeg", "-hide_banner", "-i", path],
+                               capture_output=True).stderr.decode()
+        self.assertIn(" Video:", would)
+        with self.assertRaisesRegex(live.Closed, "no picture"):
+            self.srv.relay.movies.measure(path)
+        run = live.Run("ffmpeg", path, 0, 22050, True, 25)
+        self.addCleanup(run.close)
+        self.assertIsNone(run.pictures.get(timeout=20))    # not a single one
 
     def test_gone_and_broken(self):
         self.assertEqual(self.psp().ask("GET", "/live?src=movie&id=nope")[0],
@@ -1565,17 +1627,23 @@ class TestDesk(LinkTestBase):
 
 class TestSpotify(LinkTestBase):
     """The Spotify window: its sound, its pause, and songs that play on
-    another device."""
+    another device.  A computer that runs the tests may have no Spotify, and
+    one that has it keeps it as it is: the window, the sound and what Windows
+    does to start Spotify are stand-ins here."""
 
     def setUp(self):
         super().setUp()
         self.fake = base.FakeScreen()
         self.title = "Naive - Song"
+        self.started = []
+        live.DeskSource.starter = None
         self.fake.title_of = lambda exe: self.title
         self.srv.relay.screen.source = self.fake
         self.desk, self.beep = FakeDesk(), None
         for thing, name, new in (
                 (live, "Desk", lambda: self.desk),
+                (live, "song_stage", lambda: None),
+                (live, "startfile", self.started.append),
                 (live, "sound_command", lambda rate, mute: ["x"]),
                 (live, "Sound", lambda cmd, rate: self.sound(rate)),
                 (relay.ScreenShare, "_note", lambda s: None)):
@@ -1625,6 +1693,29 @@ class TestSpotify(LinkTestBase):
             lambda: p.state.get("title") == "Naive - Song", 5))
         p.step(1.0)
         self.assertEqual(len(self.keys()), 4)      # once
+
+    def test_windows_takes_long_to_start_it(self):
+        """The view does not wait for that, and Windows is asked once."""
+        there = threading.Event()
+        self.addCleanup(there.set)
+
+        def slow(what):
+            self.started.append(what)
+            there.wait(60)
+        with mock.patch.object(live, "startfile", slow):
+            for views in (1, 2):           # the second one is too early
+                p = self.psp()
+                self.assertEqual(p.live("src=spotify"), 200, p.data)
+                self.assertTrue(p.until(lambda: len(p.pictures) > 3 and
+                                        len(p.sounds) > 5, 5))
+                p.close()
+                self.closed(views)
+            self.assertEqual(self.started, ["spotify:"])
+            there.set()                    # done: the next one asks again
+            live.DeskSource.starter.join(5)
+            p = self.psp()
+            self.assertEqual(p.live("src=spotify"), 200, p.data)
+            self.assertTrue(p.until(lambda: len(self.started) == 2, 5))
 
     def test_a_paused_player_stays_paused(self):
         self.title = "Spotify Free"

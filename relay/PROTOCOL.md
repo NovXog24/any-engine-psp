@@ -12,6 +12,7 @@ TLS 1.2, cipher suite `TLS_PSK_WITH_CHACHA20_POLY1305_SHA256` (OpenSSL's name: `
 | `pair` | made from the typed pairing key: PBKDF2-HMAC-SHA256, salt `NOVID PSP link 1`, 10,000 rounds, 32 bytes. For a PSP without a key of its own; it still needs the web PIN. Refused unless `shared_key` is on |
 | `psp-` + 8 hex digits | 32 random bytes, made by `novid_live.py add-card`, stored in the app's `config.txt` (`link_id`, `link_key`) and in `link_keys.json` |
 
+The relay waits 12 seconds for the handshake. A wrong key ends it with a TLS alert. A device may have 16 connections at once; one more is closed without a word. At the end the relay closes only its own direction and waits up to 1.5 seconds until you hang up.
 Ids starting with `card-` never open this link; they belong to `PC-AI.html` (section 3). Inside, the PSP speaks HTTP/1.0, one request
 per connection, the calls of section 4, plus the two long-lived ones of section 2. The header `X-AE-App` carries the app's version.
 
@@ -205,22 +206,6 @@ A newer version of the app itself (the folder `app-update/`) is a row whose id s
 the number: the app looks for it at the start and every 4 minutes on HOME. An app that is older gets one more row at the top, id `new-version`, whose title says
 where to press; `/get/manifest` answers `409` for it, with the same words.
 
-### GET /get?id=<catalog id>
-
-Success: status 200, `Content-Type: application/octet-stream`,
-`Content-Length: <bytes>`, header `X-AE-Name: <suggested file name>`
-(only `A-Z a-z 0-9 _ . -`, <= 48 chars), then the raw file bytes.
-
-If the connection closes before `Content-Length` bytes arrived, the download
-failed upstream: discard the partial file.
-
-Errors (text): `404 ERR unknown catalog id`, `413 ERR file too large (cap
-200 MB)`, `502 ERR could not reach download source`, `502 ERR download source
-returned HTTP <n>`.
-
-When the source does not announce a size, the relay downloads the whole file
-first, so the first byte can take a while; use a long receive timeout.
-
 ### Game install
 
 The relay downloads and unpacks the catalog file on the first of these
@@ -230,6 +215,7 @@ its cache. All three share these errors:
 | status | body line 1 |
 |---|---|
 | 404 | `ERR unknown catalog id` |
+| 409 | `ERR new versions of this app come only from the Toughbook`, `ERR it would change the PSP's own software` |
 | 413 | `ERR file too large (cap 200 MB)` |
 | 413 | `ERR zip has too many entries (max 2000)` |
 | 413 | `ERR game too large when unpacked (cap 300 MB)` |
@@ -310,8 +296,9 @@ OK
 Body is at most about 12 KB. If the page was cut, the last line is
 `[truncated]`. Blank lines separate paragraphs; list items start with `- `.
 
-Errors: `400 ERR missing url parameter`, `400 ERR only http/https urls
-allowed`, `400 ERR bad url`, `403 ERR blocked: private or local address`,
+It belongs to the web: `403 ERR web disabled` and `423 ERR locked` as in
+"Remote browser" below. Errors: `400 ERR missing url parameter`,
+`400 ERR only http/https urls allowed`, `400 ERR bad url`, `403 ERR blocked: private or local address`,
 `415 ERR not a text page (<type>)`, `502 ERR cannot resolve host`,
 `502 ERR site returned HTTP <n>`, `502 ERR could not fetch page`,
 `502 ERR too many redirects`.

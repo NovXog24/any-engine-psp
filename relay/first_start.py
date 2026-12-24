@@ -5,13 +5,15 @@ start.bat calls this by itself as long as there is no config.json.
 
     start.bat card        put the app on a memory card: a new card or a second PSP
 
-Every part is off until you say yes here.  All of it can be changed later in relay/config.json,
-and `start.bat remove <id>` takes a key back.
+The web and this PC's screen are off until you say yes here.  All of it can be changed later in
+relay/config.json, and `start.bat remove <id>` takes a key back.
 """
 import json
 import os
+import re
 import shutil
 import string
+import subprocess
 import sys
 import urllib.request
 
@@ -19,8 +21,32 @@ import novid_live as live
 import relay
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.join(os.path.dirname(HERE), "psp", "ANY_ENGINE")
+TOP = os.path.dirname(HERE)
+APP = os.path.join(TOP, "psp", "ANY_ENGINE")
 HOTSPOT = "192.168.137.1"             # this PC in its own hotspot, on every Windows
+
+
+def lock_others_out(folder):
+    """What lies directly under C:\\ or on another drive may be read and changed by every account of a PC.  This folder
+    holds the keys of the PSP and programs that run as you, so from now on only you may open it, and Windows and its
+    administrators.  -> False when that did not work"""
+    if os.name != "nt":
+        return True                    # there config.json and the keys are closed one by one
+    if not relay.like_the_app(os.path.basename(folder)):
+        return False                   # somebody else's things may lie here, too
+    tools = os.path.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32")
+
+    def run(tool, *args):
+        return subprocess.run([os.path.join(tools, tool), *args], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=120, check=True).stdout
+    try:                               # by number: Windows translates the names
+        me = re.search(rb'"(S-1-[0-9-]+)"\s*$', run("whoami.exe", "/user", "/fo", "csv", "/nh"))[1].decode()
+        run("icacls.exe", folder, "/grant:r", *["*%s:(OI)(CI)F" % who for who in (me, "S-1-5-18", "S-1-5-32-544")])
+        run("icacls.exe", folder, "/inheritance:r")
+    except (OSError, subprocess.SubprocessError, TypeError):
+        return False
+    return True
+
 
 def ask(text, default=False):
     """Yes or no; Enter is the default.  Nobody at the keyboard means no."""
@@ -108,6 +134,10 @@ def main(argv):
         return 0 if card(relay.Config(path).get("port"), argv[1:] or None) else 1
     if os.path.exists(path):
         return 0
+    home = os.path.join(os.path.expanduser("~"), "")
+    if not lock_others_out(TOP) and not os.path.join(TOP, "").lower().startswith(home.lower()):
+        print("Other accounts of this PC may be able to open this folder, and with it the keys of your PSP.\n"
+              "Better close this window and move the folder any-engine to %s first.\n" % home)
     print("Welcome to ANY ENGINE. What may the PSP do? Enter means no.\n")
     screen = ask("See this PC's screen, hear it and control it? This includes web pages.")
     web = screen or ask("Open web pages? A separate Chrome on this PC shows them.")

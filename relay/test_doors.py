@@ -1,10 +1,14 @@
 """Who may come in, and how much one of them can ask for: the settings of a new
 installation, the doors one by one, and what is refused."""
+import collections
+import contextlib
 import http.client
 import io
 import json
 import os
+import re
 import socket
+import ssl
 import stat
 import struct
 import subprocess
@@ -16,6 +20,7 @@ import unittest
 import zipfile
 from unittest import mock
 
+import first_start
 import novid_live as live
 import relay
 import test_novid_live as t
@@ -71,6 +76,7 @@ class TestNewInstallation(unittest.TestCase):
                 ("/live?src=desk", 403, b"web disabled"),
                 ("/live?src=web", 403, b"web disabled"),
                 ("/web/state", 403, b"web disabled"),
+                ("/read?url=http://127.0.0.1/", 403, b"web disabled"),
                 ("/screen/state", 403, b"web disabled"),
                 ("/voice?for=chat", 403, b"voice")):
             got = ask("GET", path)
@@ -208,6 +214,55 @@ class TestStart(unittest.TestCase):
             self.assertIs(relay.Config(self.path).get("screen_enabled"), False)
 
 
+def rights(path):
+    """Who may do something there, in Windows' own short words: SY is the
+    system, BA the administrators, AU everybody who is signed in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        at = os.path.join(tmp, "rights")
+        subprocess.run(["icacls", path, "/save", at], check=True,
+                       capture_output=True)
+        with open(at, encoding="utf-16-le") as f:
+            return set(re.findall(r";;;([^;)]+)\)", f.read()))
+
+
+@unittest.skipUnless(os.name == "nt", "only Windows has these rights")
+class TestOtherAccounts(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.disk = os.path.join(tmp.name, "disk")   # as it is at home under C:
+        os.mkdir(self.disk)
+        subprocess.run(["icacls", self.disk, "/grant", "*S-1-5-11:(OI)(CI)M"],
+                       check=True, capture_output=True)
+
+    def kit(self, name):
+        top = os.path.join(self.disk, name)
+        os.makedirs(os.path.join(top, "relay"))
+        path = os.path.join(top, "relay", "config.json")
+        with open(path, "w") as f:
+            f.write("{}")
+        for at in (top, os.path.dirname(path), path):
+            self.assertIn("AU", rights(at))
+        return top, os.path.dirname(path), path
+
+    def test_the_first_start_locks_them_out(self):
+        places = self.kit("any-engine")
+        self.assertTrue(first_start.lock_others_out(places[0]))
+        with open(os.path.join(places[1], "later.json"), "w") as f:
+            f.write("{}")
+        for at in (*places, f.name):
+            who = rights(at)
+            self.assertLess({"SY", "BA"}, who, at)
+            self.assertEqual(len(who), 3, (at, who))       # and this user
+        with open(places[2]) as f:
+            self.assertEqual(f.read(), "{}")
+
+    def test_not_in_a_folder_with_other_things(self):
+        top, *_ = self.kit("everybody's photos")
+        self.assertFalse(first_start.lock_others_out(top))
+        self.assertIn("AU", rights(top))
+
+
 class TestLog(unittest.TestCase):
     def test_it_never_grows_too_large(self):
         run = {"__name__": "run_relay", "__file__": os.path.join(
@@ -288,15 +343,17 @@ class TestLimits(RelayTestBase):
             self.assertLess(time.monotonic() - t0, 2.5)
 
     def test_a_head_without_end(self):
-        s = self.raw(b"GET /ping HTTP/1.0\r\n")
-        sent = 0
-        try:
-            while sent < 4 << 20:
-                s.sendall(b"X-Long: " + b"a" * 8000 + b"\r\n")
-                sent += 8010
-        except OSError:
-            pass
-        self.assertLess(sent, 4 << 20)
+        took, was = [], relay.Incoming.readinto
+
+        def count(self, into):
+            took.append(was(self, into))
+            return took[-1]
+        with mock.patch.object(relay.Incoming, "readinto", count):
+            s, end = self.raw(b"GET /ping HTTP/1.0\r\n"), time.monotonic() + 9
+            with self.assertRaises(ConnectionError):
+                while time.monotonic() < end:
+                    s.sendall(b"X-Long: " + b"a" * 8000 + b"\r\n")
+        self.assertLess(sum(took), relay.HEAD_BYTES + 9000)    # one buffer more
         self.assertEqual(self.text("GET", "/ping")[0], 200)
 
     def test_a_body_that_never_comes(self):
@@ -310,9 +367,10 @@ class TestLimits(RelayTestBase):
             self.assertLess(time.monotonic() - t0, 3)
 
     def test_so_many_connections(self):
-        some = [self.raw() for _ in range(relay.MOST_EACH)]
+        some = [self.raw() for _ in range(relay.MOST_HERE)]
         time.sleep(0.3)
-        self.assertEqual(self.srv.places, {"127.0.0.1": relay.MOST_EACH})
+        self.assertEqual([p.of for p in self.srv.places.values()],
+                         [relay.THIS_PC] * relay.MOST_HERE)
         self.assertTrue(self.ended(self.raw(), 3))
         for s in some[:4]:
             s.close()
@@ -355,6 +413,217 @@ class TestLimits(RelayTestBase):
                 "Host": "127.0.0.1:%d" % self.port, "X-Novid-Local": "1",
                 "Sec-Fetch-Site": site})
             self.assertEqual(got[0], want, site)
+
+
+class TestFullHouse(t.LinkTestBase):
+    """Nobody without a key keeps the others out: not this computer, and not
+    a device that has a key.  127.0.0.2 and so on are other computers here."""
+
+    def knock(self, source, n=1, data=b""):
+        """Connections that say this and nothing more."""
+        some = []
+        for _ in range(n):
+            s = socket.create_connection(("127.0.0.1", self.port), 10,
+                                         (source, 0))
+            self.addCleanup(s.close)
+            some.append(s)
+            try:
+                s.sendall(data)
+            except OSError:                # out already
+                pass
+        return some
+
+    def guest(self, source, who=None):
+        """A device with a key, at that address."""
+        p = t.Psp(self.port, *(who or self.mine), source=source)
+        self.open_ones.append(p)
+        return p
+
+    def ping(self, source, who=None):
+        return self.guest(source, who).ask("GET", "/ping")[0]
+
+    def house(self):
+        return collections.Counter(
+            p.of for p in list(self.srv.places.values()))
+
+    def until(self, there, seconds=5):
+        end = time.monotonic() + seconds
+        while not there() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(there(), self.house())
+
+    def test_idle_strangers(self):
+        self.assertEqual(self.ping("127.0.0.10"), 200)
+        crowd = [s for n in range(2, 10)
+                 for s in self.knock("127.0.0.%d" % n, 20)]
+        self.until(lambda: self.house() == {None: relay.MOST_WAITING})
+        began = time.monotonic()
+        self.assertEqual(self.text("GET", "/ping")[0], 200)
+        self.assertEqual(self.psp().ask("GET", "/ping")[0], 200)
+        self.assertEqual(self.ping("127.0.0.10"), 200)     # it was here before
+        self.assertEqual(self.ping("127.0.0.11"), 200)     # and this one never
+        self.assertLess(time.monotonic() - began, 3)
+        for s in crowd:
+            s.close()
+        self.until(lambda: not self.srv.places)
+
+    def test_strangers_who_never_stop(self):
+        """They come back as fast as they can, from four addresses."""
+        over, came = threading.Event(), []
+
+        def again(source):
+            mine = collections.deque()
+            while not over.is_set():
+                try:
+                    mine.append(socket.create_connection(
+                        ("127.0.0.1", self.port), 5, (source, 0)))
+                    came.append(source)
+                except OSError:
+                    pass
+                if len(mine) > 40:
+                    mine.popleft().close()
+            for s in mine:
+                s.close()
+        crowd = [threading.Thread(target=again, args=("127.0.0.%d" % n,))
+                 for n in range(2, 6)]
+        for c in crowd:
+            c.start()
+        self.addCleanup(over.set)
+        self.until(lambda: len(came) > 200, 20)
+        for n in range(12):
+            self.assertEqual(self.text("GET", "/ping")[0], 200)
+            self.assertEqual(self.ping("127.0.0.%d" % (10 + n)), 200)
+        over.set()
+        for c in crowd:
+            c.join(10)
+        self.until(lambda: not self.srv.places)
+
+    def test_no_thread_waits_on_for_nobody(self):
+        """Windows does not wake it when its connection is shut down."""
+        for n in range(12):
+            self.knock("127.0.0.%d" % (2 + n % 5), 30, (
+                b"", b"\x16\x03\x01", b"GET / HTTP/1.0\r\n")[n % 3])
+        self.until(lambda: threading.active_count() < relay.MOST_WAITING + 20)
+
+    def test_who_goes_when_it_is_full(self):
+        self.assertEqual(self.ping("127.0.0.10"), 200)
+        own, = self.knock(relay.THIS_PC)
+        known, = self.knock("127.0.0.10")
+        single, = self.knock("127.0.0.11")
+        crowd = self.knock("127.0.0.2", relay.MOST_WAITING + 20)
+        self.until(lambda: self.house() == {None: relay.MOST_WAITING,
+                                            relay.THIS_PC: 1})
+        ended = TestLimits.ended
+        self.assertTrue(all(ended(s, 3) for s in crowd[:22]))   # its oldest
+        self.assertFalse(any(ended(s, 0.01) for s in [own, known, single] +
+                             crowd[22:]))
+        # one stranger after the other: they lose to an address that is known
+        for n in range(20, 20 + relay.MOST_WAITING):
+            self.knock("127.0.0.%d" % n)
+        self.assertTrue(ended(single, 3))
+        self.assertFalse(ended(known, 0.01))
+        self.assertFalse(ended(own, 0.01))
+
+    def test_one_device_does_not_take_the_places_of_another(self):
+        ident, key = self.srv.relay.keys.add("the other one")
+        some = [self.guest("127.0.0.%d" % (2 + n % 3))
+                for n in range(relay.MOST_EACH)]
+        self.until(lambda: self.house() == {self.mine[0]: relay.MOST_EACH})
+        with self.assertRaises((OSError, IndexError)):     # not a word
+            self.ping("127.0.0.7")
+        self.assertEqual(self.ping("127.0.0.7", (ident, bytes.fromhex(key))),
+                         200)
+        some[0].close()
+        self.until(lambda: self.house()[self.mine[0]] < relay.MOST_EACH)
+        self.assertEqual(self.ping("127.0.0.7"), 200)
+
+    def test_all_devices_together(self):
+        with mock.patch.object(relay, "MOST_AT_ONCE", 3):
+            for n in range(3):
+                ident, key = self.srv.relay.keys.add("number %d" % n)
+                self.guest("127.0.0.2", (ident, bytes.fromhex(key)))
+            self.until(lambda: sum(self.house().values()) == 3)
+            with self.assertRaises((OSError, IndexError)):
+                self.ping("127.0.0.2")
+            self.assertEqual(self.psp().ask("GET", "/ping")[0], 200)
+            c = http.client.HTTPConnection("127.0.0.1", self.port, 10,
+                                           source_address=("127.0.0.3", 0))
+            self.addCleanup(c.close)       # the same with the typed key
+            c.request("GET", "/ping", headers={"X-AE-Key": KEY})
+            self.assertEqual(c.getresponse().status, 503)
+
+    def test_half_a_handshake_does_not_wait_for_ever(self):
+        with mock.patch.object(relay, "SHAKE_SECONDS", 3):
+            began = time.monotonic()
+            s, = self.knock("127.0.0.2")
+            time.sleep(2)
+            s.sendall(b"\x16\x03\x01")
+            self.assertTrue(TestLimits.ended(s, 6))
+            self.assertLess(time.monotonic() - began, 4.2)
+        self.until(lambda: not self.srv.places)
+
+    def refusal(self, who):
+        """The last thing the relay sends to this device, byte for byte."""
+        into, out, last = ssl.MemoryBIO(), ssl.MemoryBIO(), b""
+        tls = t.psk_client(*who).wrap_bio(into, out)
+        s = self.knock("127.0.0.2")[0]
+        while True:
+            try:
+                tls.do_handshake()
+                self.fail("it was let in")
+            except ssl.SSLWantReadError:
+                s.sendall(out.read())
+            except ssl.SSLError:
+                return last
+            last = s.recv(4096)            # an error when it was thrown away
+            self.assertTrue(last, "it ended without a word")
+            into.write(last)
+
+    def test_a_refused_device_hears_why(self):
+        """Then the PSP can say "key refused" and not "no connection"."""
+        for who, alert in (((self.mine[0], b"x" * 32), 20),   # a wrong key
+                           (("psp-00000000", b"x" * 32), 115)):    # unknown
+            for _ in range(5):
+                self.assertEqual(self.refusal(who), bytes(
+                    (21, 3, 3, 0, 2, 2, alert)))
+
+    def test_a_refused_device_that_goes_on_talking(self):
+        """Now and then a byte, or as much as it can."""
+        for data, seconds in ((b"x", relay.LAST_WORDS + 1.5),
+                              (b"x" * 9000, relay.LAST_WORDS / 2)):
+            s = self.knock("127.0.0.2", 1, b"\x16\x03\x01\x00\x01x")[0]
+            self.until(lambda: self.srv.places)
+            end = time.monotonic() + seconds
+            while self.srv.places and time.monotonic() < end:
+                try:
+                    s.sendall(data)
+                except OSError:
+                    pass
+                time.sleep(0.05 if len(data) == 1 else 0.001)
+            self.assertFalse(self.srv.places, len(data))
+
+    def test_who_is_done_takes_no_place(self):
+        """A device that does not hang up after the answer."""
+        for _ in range(relay.MOST_EACH * 2 + 4):
+            p = self.guest("127.0.0.10")
+            p.request("GET", "/ping")
+            self.assertIn(b"200 OK", p.sock.recv(4096))
+
+    def test_who_breaks_off_leaves_no_long_story(self):
+        """Not 40 lines for each of them in the window of the relay."""
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            for n in range(6):
+                for s in self.knock("127.0.0.%d" % (2 + n), 12,
+                                    b"GET / HTTP/1.0\r\n"):
+                    if n > 4:
+                        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                     struct.pack("hh" if os.name == "nt" else
+                                                 "ii", 1, 0))
+                        time.sleep(0.02)
+                        s.close()              # not an end: a reset
+            self.until(lambda: len(self.srv.places) <= relay.MOST_WAITING)
+            time.sleep(0.5)
+        self.assertNotIn("Traceback", said.getvalue())
 
 
 class TestCardDoor(RelayTestBase):
@@ -528,6 +797,47 @@ class TestKeep(unittest.TestCase):
                           if r["id"] == row2["id"]], [row2["id"]])
         self.assertNotEqual(self.games.keep(
             self.put("cave.zip", two), "cave.zip", self.cat)["id"], row2["id"])
+
+
+class TestNames(RelayTestBase):
+    """A website chooses the name of what it sends.  Chrome changes some of
+    them by itself, on Windows more than elsewhere: here they come as they
+    are."""
+
+    def test_what_a_double_click_starts_gets_another_name(self):
+        r = self.srv.relay
+        r.base = os.path.join(self.tmp.name, "relay")
+        down = os.path.join(self.tmp.name, "downloads")
+        for name, there in (
+                ("setup.exe", "setup.exe.blocked"),
+                ("look.lnk", "look.lnk.blocked"),
+                ("SHOP.URL", "SHOP.URL.blocked"),
+                ("folder.scf", "folder.scf.blocked"),
+                ("desktop.ini", "desktop.ini.blocked"),
+                ("page.html", "page.html.blocked"),
+                ("film.mp4 .exe", "film.mp4 .exe.blocked"),
+                ("book.pdf:x.exe", "book.pdf_x.exe.blocked"),
+                ("book\u202efdp.exe", "bookfdp.exe.blocked"),
+                ("no ending", "no ending.blocked"),
+                ("", "file.blocked"),
+                ("..\\..\\up.txt", "_.._up.txt"),
+                ("../up.csv", "_up.csv"),
+                ("con.txt", "_con.txt"),
+                ("LPT1", "_LPT1.blocked"),
+                ("book.pdf", "book.pdf"),
+                ("book.pdf. .", "book (2).pdf")):
+            path = os.path.join(self.tmp.name, "one")
+            with open(path, "wb") as f:
+                f.write(b"nothing that a PSP knows")
+            self.assertEqual(r.keep_load(path, name, "http://a.example/")[0],
+                             "file", name)
+            self.assertFalse(os.path.exists(path), name)
+            with open(os.path.join(down, there), "rb") as f:
+                self.assertEqual(f.read(), b"nothing that a PSP knows", name)
+            if os.name == "nt":            # Windows asks before it opens it
+                with open(os.path.join(down, there) + ":Zone.Identifier") as f:
+                    self.assertIn("ZoneId=3", f.read(), name)
+        self.assertEqual(len(os.listdir(down)), 17)
 
 
 class TestViews(t.LinkTestBase):

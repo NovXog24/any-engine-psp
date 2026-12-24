@@ -28,13 +28,15 @@ Which of these have run on the real PSP so far: see [what is tested, and what is
 
 You need a PSP with custom firmware that can join WPA2 Wi-Fi, a PC with Windows 11 and Wi-Fi, and [Python 3.14 or 3.13](https://www.python.org/downloads/latest/python3.14/). [What exactly, and how to get there](docs/SETUP.md).
 
-1. Download [any-engine.zip](https://github.com/NovXog24/any-engine-psp/releases/latest/download/any-engine.zip) and unpack it.
+1. Download [any-engine.zip](https://github.com/NovXog24/any-engine-psp/releases/latest/download/any-engine.zip), open it and drag the folder `any-engine` into your own user folder (`C:\Users\` and your name).
 2. Turn on the PC's **Mobile hotspot** with the band 2.4 GHz.
 3. Double-click `allow-psp.bat` once. It lets devices on that hotspot reach the relay, and nobody else.
 4. Connect the PSP with a USB cable and double-click `start.bat`. It asks what the PSP may do, puts the app on the memory card and gives the card its own key.
 5. On the PSP, join the hotspot and start ANY ENGINE.
 
 Voice typing is one more double-click: `add-voice.bat`. To remove everything from the PC, run `allow-psp.bat undo` and delete the folder.
+
+GitHub builds the app from this source, and it comes out byte for byte the same as the file in the release.
 
 Nothing in here points to my computers. There is no account, no server of mine and no key that comes with the download: your PC makes its own keys at the first start, and your PSP talks to your PC only.
 
@@ -77,7 +79,7 @@ More: [setup](docs/SETUP.md) · [every setting of the relay](docs/RELAY.md) · [
 
 A new installation answers only on the PC itself and on the PC's own hotspot. The web, the screen, downloads and voice typing are off until you say yes. Every device needs its own key, and the PC's screen also asks for a PIN. By itself the relay contacts nothing on the internet.
 
-Two AI agents attacked the relay on purpose with about 45 small programs before this release. What they found was repaired or is written down in [SECURITY.md](SECURITY.md), and the attacks that make sense as lasting tests run before every release. Nobody outside has audited it.
+Before this release two AI agents attacked the relay on purpose with about 45 small programs, and a third reviewed the result. What they found was repaired or is written down in [SECURITY.md](SECURITY.md), and the attacks that make sense as lasting tests run before every release. Nobody outside has audited it.
 
 ## What is tested, and what is not
 

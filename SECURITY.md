@@ -9,11 +9,11 @@
 - **You see it.** A note in the corner of the PC's screen says that a PSP is using it. STOP on that note ends it.
 - **The screen hides itself** while Windows is locked, while its secure screen is up, or while a window is open whose title suggests a password. The relay only knows titles: a password in a plain text window is not recognized.
 - **Websites cannot reach your home.** The relay's browser has a profile of its own and opens public `http` and `https` pages only. Private addresses are refused, also inside pages, redirects, frames and WebRTC, and each address is checked again when the connection is made.
-- **Files from outside are checked.** A download counts only after a press on that website, with limits on number and size. Archives are checked for unsafe paths, links and sizes before they are unpacked. The relay never starts a downloaded file.
-- **Updates of the app** come only from a folder that you fill yourself. A program from the web that calls itself ANY ENGINE is refused.
+- **Files from outside are checked.** A download counts only after a press on that website, with limits on number and size. Archives are checked for unsafe paths, links and sizes before they are unpacked. The relay never starts a downloaded file. ffmpeg takes a film or a song only in formats that cannot name other files, so a playlist in disguise opens nothing.
+- **Updates of the app** come only from a folder that you fill yourself. A program from the web or from your own list that calls itself ANY ENGINE is refused, and so is a firmware update.
 - **Quiet logs.** They hold times, sizes and host names, never keys or PINs, and never what was typed, asked or said.
 - **Fixed packages.** `requirements.lock` holds exact versions and SHA-256 checksums. `start.bat` installs ready-made packages only and refuses anything that does not match. The speech model is checked the same way.
-- **Its own folder.** The relay keeps its files in its folder and needs no administrator rights. Only `allow-psp.bat` asks for them, once, for the firewall rule. The app on the PSP is a user-mode program: it never touches the firmware or your saves.
+- **Its own folder.** The relay keeps its files in its folder and needs no administrator rights. On Windows the first start closes that folder to the PC's other accounts. Keep it in your own user folder all the same: directly under `C:\`, every account may read and change it until then. Only `allow-psp.bat` asks for administrator rights, once, for the firewall rule. The app on the PSP is a user-mode program: it never touches the firmware or your saves.
 - **Releases you can check.** GitHub builds them from this repository after the tests passed: `gh attestation verify any-engine.zip --repo NovXog24/any-engine-psp`
 
 ## Where it connects
@@ -34,16 +34,16 @@ By itself, the relay contacts one address: `127.0.0.1:11434`, the local AI on th
 
 - Whoever has your PSP or its memory card and is in your network can do what that PSP may do, until you remove its key.
 - Whoever records the traffic today and gets the key later can read it then. The link has no forward secrecy.
-- Other programs on the same PC are trusted. They can use the port that steers the relay's Chrome (127.0.0.1 only), as with every tool that steers Chrome. With the typed key they are also answered without encryption, inside the PC.
+- Other programs on the same PC are trusted, also those of another account that is signed in at the same time. They can use the port that steers the relay's Chrome (127.0.0.1 only), as with every tool that steers Chrome. With the typed key they are also answered without encryption, inside the PC.
 - The page for phones travels over plain HTTP inside your network. Each of its messages is encrypted with a key that opens nothing but the chat.
-- A device in your network that floods the port keeps others at the same address out while it does so. There are places for 16 connections from one address and 64 in all.
+- A flood from inside your network. The PC itself has 16 places of its own, and so has each device that shows its key (64 for all devices together). Everybody else shares 32 places, and a new link has 12 seconds to show its key. When those are full, the address that holds the most loses its oldest one. Dozens of addresses that keep at it can still make it hard for a device that was not here since the relay's start.
 - To take a key back, use `start.bat remove`. Deleting the file with the keys does not do it: the relay restores that file from its copy.
 
 Do not put the relay on the internet, and do not forward its port in a router.
 
 ## What was checked
 
-On 24 December 2026, before the first release: two AI agents attacked the relay on purpose with about 45 small programs. They tried stolen, removed and invented keys, slow and endless requests, archives that unpack into gigabytes, programs that pose as an update, websites that reach for the home network, changing DNS answers, and hundreds of thousands of broken files. Everything they found was repaired or is listed above, and all of it was run again on the finished version. The cases that make sense as lasting tests are in `relay/test_doors.py` and `tests/test_attacks.py` and run before every release.
+On 24 December 2026, before the first release: two AI agents attacked the relay on purpose with about 45 small programs. They tried stolen, removed and invented keys, slow and endless requests, archives that unpack into gigabytes, programs that pose as an update, websites that reach for the home network, changing DNS answers, and hundreds of thousands of broken files. Everything they found was repaired or is listed above. Then a third agent reviewed the result and found four more gaps: web pages as text came through although the web was off, four devices in the network could keep everybody else out, a program from your own list was not checked for posing as an update, and other accounts of the PC could open a folder directly under `C:\`. They are repaired too, and all attacks were run again on the finished version. The cases that make sense as lasting tests are in `relay/test_doors.py` and `tests/test_attacks.py` and run before every release.
 
 This is a home project. Nobody outside has audited it.
 
