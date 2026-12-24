@@ -17,6 +17,10 @@ The web, the PC's screen, downloads, voice typing and the page for phones are of
 | **The chat on phones and other computers at home** | `"card_page": true`. The PSP then puts one file, `PC-AI.html`, onto its card. Open it from there on any device in your network |
 | **Downloads from websites** | `"web_downloads": true` |
 
+The first film after a restart can take a moment longer, because Windows looks ffmpeg through before it lets it start. The PSP says so and waits.
+Measured on the author's Toughbook with a test link, not on the PSP itself: the first picture came after 8.8 seconds right after a restart and after 1.0 second the second time,
+and the relay was never silent for more than 2.0 seconds.
+
 To start the relay at every sign-in without a window, let Windows' Task Scheduler run `.venv\Scripts\pythonw.exe relay\run_relay.pyw`. It writes `relay\logs\relay.log` and starts the relay again if it ever stops.
 
 ## Use your home Wi-Fi instead of the hotspot

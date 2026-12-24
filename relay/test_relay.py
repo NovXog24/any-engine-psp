@@ -3787,6 +3787,19 @@ class TestPinWindow(RelayTestBase):
         self.assertIsNone(other.poll())
         self.assertTrue(find(None, "relay test: somebody else's"))
 
+    def test_a_window_that_is_about_to_appear_is_asked_again(self):
+        proc = mock.Mock(pid=7)
+        proc.poll.return_value = None
+        late = subprocess.TimeoutExpired("", 0)
+        proc.wait.side_effect = [late, late, 0]
+        with mock.patch.object(relay, "ask_windows_to_close") as asked:
+            relay.close_pin_window(proc)
+            self.assertEqual(asked.call_count, 3)
+            proc.terminate.assert_not_called()
+            proc.wait.side_effect = late           # it does not listen
+            relay.close_pin_window(proc, wait=0.0)
+            proc.terminate.assert_called_once_with()
+
     def test_asks_first_and_never_raises(self):
         proc = mock.Mock(pid=7)
         proc.poll.return_value = None

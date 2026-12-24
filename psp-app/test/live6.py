@@ -1020,6 +1020,32 @@ class Films(Base):
         self.assertGreater(min(got), 0.8)
 
 
+    def test_film_while_windows_examines_ffmpeg(self):
+        """its first start after a restart takes longer than the 9 s after which the app gives up on a silent server"""
+        own = os.path.join(self.tmp.name, "ffmpeg")
+        with open(own, "w") as f:
+            f.write('#!/bin/sh\n[ -e "$0.seen" ] || sleep 14\n: > "$0.seen"\nexec ffmpeg "$@"\n')
+        os.chmod(own, 0o755)
+        relay_ = self.srv.relay
+        relay_.movies.ffmpeg = lambda: own
+        shown, show = [], relay_.show
+        relay_.show = lambda *a, **k: (shown.append(time.monotonic()), show(*a, **k))
+        a = self.app()
+        a.go(MOVIES)
+        a.until(lambda s: not s["busy"])
+        a.tap(CROSS)
+        a.until(lambda s: shown, 5)
+        time.sleep(6)
+        a.shot("film_waits")
+        a.until(lambda s: s["page"] == FILM and s["state"] == ON and s["have"], 25)
+        took = time.monotonic() - shown[0]
+        print("  film: first picture after %.1f s, opened %d time(s)" % (took, len(shown)))
+        self.assertGreater(took, 13)
+        self.assertEqual(len(shown), 1)               # it never hung up
+        a.until(lambda s: s["at"] >= 2, 8)
+        self.finish(a)
+
+
 class Rest(WebBase):
     def put_new_version(self, path, name):
         """as the owner does it: into the server's folder app-update"""

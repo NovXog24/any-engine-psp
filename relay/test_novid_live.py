@@ -398,6 +398,91 @@ class TestView(LinkTestBase):
             p.step(0.9)
             self.assertEqual(told(), 6)
 
+    def test_a_slow_start_is_not_silence(self):
+        """Windows looks a big program through before its first start: the
+        first film of the day took 25 s.  The PSP hangs up after 9 s without
+        a word, and the server must not take the wait for the PSP's."""
+        source, seen = Still(), []
+
+        def slow():
+            time.sleep(1.2)
+            seen[0].last_in -= 25                  # as if it had been 25 s
+        source.open, source.slow = slow, "One moment"
+        make = live.LiveView.__init__
+
+        def init(view, *a, **k):
+            make(view, *a, **k)
+            seen.append(view)
+        with mock.patch.object(live, "PATIENCE", 0.2), \
+                mock.patch.object(live.LiveView, "__init__", init):
+            p, view = self.start(source)
+        self.assertGreater(p.alive, 3)
+        self.assertEqual(p.said, [(0, "One moment")])
+        self.assertTrue(p.until(lambda: len(p.pictures) > 10, 5), view.err)
+
+    def test_who_leaves_while_it_opens(self):
+        """The source hears it at once, and nothing of it stays behind."""
+        source, seen, gone = Still(), [], threading.Event()
+
+        def slow():
+            seen.append("opens")
+            seen.append(gone.wait(20))
+            raise OSError("it was cut off")
+        source.open, source.leave = slow, gone.set
+        source.close = lambda: seen.append("closed")
+        log, views = [], []
+
+        def ep(handler, q):
+            handler.send_response(200)
+            handler.end_headers()
+            views.append(live.LiveView(live.Pipe(handler.connection), source,
+                                       None, log.append))
+            views[0].run()
+        with mock.patch.dict(relay.ROUTES, {("GET", "/live"): ep}), \
+                mock.patch.object(live, "PATIENCE", 60):   # it only listens
+            p = self.psp()
+            self.assertEqual(p.live("src=x"), 200)
+            p.point(3, 3, 1)               # is kept until it is open
+            p.step(0.5)
+            p.close()
+            self.assertTrue(views[0].ended.wait(5))
+        self.assertEqual(seen, ["opens", True, "closed"])
+        self.assertIn("the PSP left", log[-1])
+
+    def test_what_was_never_opened_is_not_closed(self):
+        """Else it would take away what another view has opened."""
+        source, seen = Still(), []
+        source.open = lambda: seen.append("open")
+        source.close = lambda: seen.append("close")
+        view = live.LiveView(mock.Mock(), source)
+        view.stop("opened again")
+        view.run()
+        self.assertEqual(seen, [])
+        self.assertTrue(view.ended.is_set())
+
+    def test_the_wait_for_the_last_view_is_not_silent_either(self):
+        """A device opens something else, and the first needs its time to
+        end.  Both together must not be 9 s without a word."""
+        old, new = Still(), Still()
+        old.close = lambda: time.sleep(3)
+        sources = [old, new]
+
+        def ep(handler, q):
+            handler.send_response(200)
+            handler.end_headers()
+            handler.server.relay.show(handler.seat, handler.connection,
+                                      sources.pop(0), 0, handler.who, "x")
+        with mock.patch.dict(relay.ROUTES, {("GET", "/live"): ep}), \
+                mock.patch.object(live, "PATIENCE", 0.2):
+            p, q = self.psp(), self.psp()
+            p.live("src=x")
+            self.assertTrue(p.until(lambda: p.pictures))
+            q.live("src=x")
+            self.assertTrue(q.until(lambda: q.alive > 3, 2.5))
+            self.assertFalse(q.pictures)           # one after the other
+            self.assertTrue(q.until(lambda: q.pictures, 5))
+            q.close()
+
     def test_a_picture_that_goes_wrong_does_not_end_the_view(self):
         source, log = Still(), []
         p, view = self.start(source)
@@ -962,6 +1047,8 @@ setInterval(() => { p.textContent = ++n }, 20)</script>"""
         self.assertGreater(moves(), 5)
         p.close()
         rest()
+        patch.stop()       # else the server's own look, every 5 s, finds an
+                           # old picture again and puts it back to sleep
         self.assertIsNotNone(web.frame(-1, 5))     # the older apps ask so
         self.assertFalse(web.asleep)
         self.assertGreater(moves(), 5)
@@ -1444,10 +1531,142 @@ class TestMovies(LinkTestBase):
         rows = self.srv.relay.movies.rows()
         self.assertEqual(rows[0][4], 0)              # starts again next time
 
+    def slow_ffmpeg(self):
+        """As it is when Windows starts it for the first time: long nothing."""
+        real, runs = subprocess.Popen, []
+
+        def start(cmd, **more):
+            if "-hide_banner" not in cmd:
+                return real(cmd, **more)
+            runs.append(real([sys.executable, "-c",
+                              "import time; time.sleep(60)"], **more))
+            return runs[-1]
+        patch = mock.patch.object(subprocess, "Popen", start)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return runs
+
+    def wait(self, test, seconds=8):
+        end = time.monotonic() + seconds
+        while not test():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.05)
+
+    def test_who_leaves_while_a_film_opens(self):
+        """No ffmpeg stays behind, and the film is where it was left."""
+        films = self.srv.relay.movies
+        ident = films.files()[0][0]
+        films.keep(ident, 1200, 5400)
+        runs = self.slow_ffmpeg()
+        with mock.patch.object(live, "PATIENCE", 0.2):
+            p = self.psp()
+            self.assertEqual(p.live("src=movie&id=" + ident), 200)
+            self.assertTrue(p.until(lambda: p.alive > 2 and p.said, 5))
+            self.assertEqual(p.said, [(0, live.MovieSource.slow)])
+            p.close()
+        self.wait(lambda: not self.srv.relay.views)
+        self.assertEqual([r.poll() is None for r in runs], [False])
+        self.assertEqual(films.rows()[0][4:], (1200, 5400))
+
+    def test_an_ffmpeg_that_only_starts_another(self):
+        """Some installers put a small starter in its place.  Ending it does
+        not end the other one, and nobody may wait for that."""
+        code = ("import subprocess, sys; subprocess.run([sys.executable, "
+                "'-c', 'import time; time.sleep(20)'])")
+        t0, left = time.monotonic(), threading.Event()
+        threading.Timer(1.5, left.set).start()
+        self.assertIsNone(live.told_by([sys.executable, "-c", code], 20,
+                                       left.is_set))
+        with mock.patch.object(live, "OWN_PICTURE", ()):
+            real = subprocess.Popen
+            with mock.patch.object(
+                    subprocess, "Popen", lambda cmd, **k: real(
+                        [sys.executable, "-c", code], **k)):
+                part = live.Run("ffmpeg", None, 0, 22050, True, 24)
+        time.sleep(1.0)
+        part.close()
+        self.assertLess(time.monotonic() - t0, 12)
+
+    def test_the_relay_ends_while_ffmpeg_starts(self):
+        films, runs = self.srv.relay.movies, self.slow_ffmpeg()
+        films.warm()
+        self.wait(lambda: runs)
+        self.srv.relay.shutdown()
+        self.assertIsNotNone(runs[0].poll())
+        films.warm_at, films.later = 0.0, None
+        films.soon()                                # nothing starts any more
+        films.warm()
+        with self.assertRaises(live.Closed):
+            films.measure(self.films)
+        self.assertIsNone(films.later)
+        time.sleep(0.3)
+        self.assertEqual(len(runs), 1)
+
+    def test_no_start_in_advance_beside_a_film(self):
+        films = self.srv.relay.movies
+        film = live.MovieSource(films, films.files()[0][0])
+        with mock.patch.object(live.Movies, "_warm") as warm:
+            film.open()
+            films.warm()                   # somebody else looks at the list
+            film.close()
+            films.warm()                   # and this one is back there
+            time.sleep(0.1)
+            warm.assert_not_called()
+
+    def test_what_ffmpeg_says_has_limits(self):
+        def told(code, seconds, most):
+            return live.told_by([sys.executable, "-c", code], seconds,
+                                lambda: False, most)
+        self.assertEqual(told("import sys\nwhile True:\n"
+                              "    sys.stderr.write('x' * 9999)", 20, 50000),
+                         "x" * 50000)
+        self.assertIsNone(told("import time; time.sleep(60)", 0.5, 50000))
+
+    def test_the_list_wakes_the_film_program(self):
+        """It has started once by the time somebody chooses a film.  But it
+        shows itself a picture of its own: a film can come from a website,
+        and nothing reads it before somebody wants to see it."""
+        films, runs = self.srv.relay.movies, []
+        real = live.Run
+
+        class Run(real):
+            def __init__(self, *a):
+                runs.append(self)
+                super().__init__(*a)
+
+            def close(self):
+                self.first = self.pictures.get(timeout=5)
+                super().close()
+        with mock.patch.object(live, "Run", Run):
+            for _ in range(3):                     # once is enough
+                self.assertEqual(self.psp().ask("GET", "/movies")[0], 200)
+            end = time.monotonic() + 15
+            while time.monotonic() < end and not (
+                    runs and runs[0].over and runs[0].proc.returncode
+                    is not None):
+                time.sleep(0.05)
+            self.assertEqual(len(runs), 1)
+            self.assertIsNotNone(runs[0].proc.returncode)    # and has ended
+        self.assertIsNotNone(runs[0].first)
+        self.assertNotIn(self.films, " ".join(runs[0].proc.args))
+        self.assertEqual(films.length, {})
+
+    def test_it_is_awake_before_anybody_opens_the_list(self):
+        with mock.patch.object(live.Movies, "SOON", 0.3), \
+                mock.patch.object(live.Movies, "_warm") as warm:
+            self.assertEqual(self.req("GET", "/ping")[0], 200)  # not the PSP
+            time.sleep(0.6)
+            warm.assert_not_called()
+            for _ in range(3):
+                self.assertEqual(self.psp().ask("GET", "/ping")[0], 200)
+            warm.assert_not_called()               # its browser goes first
+            time.sleep(0.6)
+            warm.assert_called_once()
+
     def test_goes_on_where_it_was_left(self):
         ident = self.srv.relay.movies.files()[0][0]
         with mock.patch.object(live.Movies, "measure",
-                               lambda s, path: (300, True)):
+                               lambda s, path, gone: (300, True)):
             p = self.psp()
             p.live("src=movie&at=22&id=" + ident)
             self.assertTrue(p.until(lambda: int(p.state.get("at", 0)) >= 22))

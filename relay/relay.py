@@ -288,12 +288,19 @@ def close_pin_window(proc, wait=2.0):
     ending that one program.  Windows cannot give its number to another
     program while `proc` exists, so nothing else can be hit."""
     try:
-        if proc.poll() is None:
+        end = time.monotonic() + wait
+        while proc.poll() is None:
             try:
                 ask_windows_to_close(proc.pid)
-                proc.wait(wait)
-            except (AttributeError, OSError, subprocess.TimeoutExpired):
-                proc.terminate()
+                proc.wait(0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() < end:
+                    continue               # it may only be about to appear
+            except (AttributeError, OSError):
+                pass
+            proc.terminate()
+            break
     except Exception:
         pass                               # the PIN itself was accepted
 
@@ -1865,10 +1872,11 @@ class GameStore:
                     break                  # else another game has this name
             else:
                 raise RelayError("another game has this name", 409)
+            site = one_line(site_name(source), 40)
             entry = {"id": cid, "url": "kept:%s.%s" % (cid, kind),
-                     "title": "", "author": "", "category": "homebrew",
+                     "title": "", "author": site, "category": "homebrew",
                      "size_kb": max(1, os.path.getsize(work) >> 10),
-                     "license_note": "from " + source if source else "",
+                     "license_note": "from " + site if site else "",
                      "icon_url": ""}
             if new:
                 shutil.copyfile(work, there)
@@ -4558,19 +4566,36 @@ def _is_own_address(addr):
         s.close()
 
 
+# Here everybody can have a name of their own, so that name belongs to it.
+SHARED = frozenset((
+    "github.io", "gitlab.io", "itch.io", "blogspot.com", "wordpress.com",
+    "neocities.org", "netlify.app", "vercel.app", "pages.dev", "workers.dev",
+    "web.app", "herokuapp.com"))
+
+
+def site_name(host):
+    """The site a computer belongs to: dn721609.ca.archive.org ->
+    archive.org, www.a.co.uk -> a.co.uk, me.github.io stays.  An address
+    stays whole.  A name in other letters comes as the network knows it
+    (xn--...), so that it cannot pass for another; "" is no name at all."""
+    host = str(host or "").strip(".").lower()
+    p = [x if x.isascii() else "xn--" + x.encode("punycode").decode("ascii")
+         for x in host.split(".")]
+    if "" in p:
+        return ""
+    if len(p) > 2 and not p[-1][0].isdigit():
+        p = p[-3 if len(p[-1]) == 2 and len(p[-2]) < 4 or
+              ".".join(p[-2:]) in SHARED else -2:]
+    return ".".join(p)
+
+
 def website(url):
-    """The site an address belongs to: files.example.com -> example.com."""
+    """The site an address belongs to: https://files.example.com/a ->
+    example.com."""
     try:
-        host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
+        return site_name(urllib.parse.urlsplit(url).hostname)
     except ValueError:
         return ""
-    try:
-        ipaddress.ip_address(host)
-        return host
-    except ValueError:
-        p = host.split(".")
-        return ".".join(p[-3 if len(p) > 2 and len(p[-1]) == 2 and
-                          len(p[-2]) < 4 else -2:])
 
 
 class WebGuard:
@@ -6711,7 +6736,7 @@ class Relay:
         self.web = WebBrowser(self.cfg, self.base)
         self.windows, self.views = {}, {}      # signed-in windows, live views
         self.views_lock = threading.Lock()
-        self.link = self.cards = None
+        self.link = self.cards = self.movies = None
         if live is not None:
             self.web.catch = self.keep_load
             self.keys = live.LinkKeys(
@@ -6812,6 +6837,8 @@ class Relay:
             view.stop("the Toughbook's server restarts")
         if self.ears is not None:
             self.ears.stop()
+        if self.movies is not None:
+            self.movies.shutdown()
         for w in [self.web] + list(self.windows.values()):
             w.shutdown()
 
@@ -6933,11 +6960,10 @@ class Relay:
         try:
             if old is not None:
                 old.stop("opened again")
-                old.ended.wait(6)
             self.tell(now=name)
             if who:
                 self.may_talk(app)
-            view.run()
+            view.run(old)
         finally:
             with self.views_lock:
                 last = self.views.get(seat) is view
@@ -7116,8 +7142,9 @@ class Incoming(io.RawIOBase):
             return self.sock.recv_into(into)
         if self.left <= 0:
             raise TimeoutError("too much")
+        most = min(len(into), self.left)   # not one buffer more than allowed
         n = in_steps(self.sock, min(self.end, time.monotonic() + self.usual),
-                     lambda: self.sock.recv_into(into), self.gone)
+                     lambda: self.sock.recv_into(into, most), self.gone)
         self.left -= n
         return n
 
@@ -7132,7 +7159,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         old, self.incoming = self.rfile, Incoming(
             self.connection, self.timeout, self.server.gone)
-        self.rfile = io.BufferedReader(self.incoming)
+        self.rfile = io.BufferedReader(self.incoming, 8192)    # 3.14: 128 KB
         old.close()
 
     def version_string(self):              # no version for whoever only asks
@@ -7581,6 +7608,8 @@ class Handler(BaseHTTPRequestHandler):
         relay_ = self.server.relay
         if self.trusted and relay_.cfg.get("web_enabled") is True:
             relay_.web.warm()              # WEB opens without waiting
+        if self.trusted and relay_.movies is not None:
+            relay_.movies.soon()           # and so does the first film
         if self.who:
             relay_.may_talk(self.app_name())
         self.ok("%d\n%s\nrelay %s" % (
@@ -8189,6 +8218,7 @@ class Handler(BaseHTTPRequestHandler):
         if live is None:
             raise RelayError("films need novid_live.py", 503)
         rows = self.server.relay.movies.rows()
+        self.server.relay.movies.warm()
         self.ok("\n".join([str(len(rows))] + ["|".join(
             [i, one_line(t, 80), one_line(d, 40), str(mb), str(at), str(end)])
             for i, t, d, mb, at, end in rows]))

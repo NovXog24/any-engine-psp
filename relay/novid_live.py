@@ -481,6 +481,7 @@ def first_in_line(on):
 
 WRONG = 10.0                       # s with nothing but failing pictures
 AWAY = 300                         # s without a button: nobody was there
+PATIENCE = 2.0                     # s: how often the PSP hears that it goes on
 UNHEARD = "Plays on another device. TRIANGLE brings it here"
 SONG_SAYS = {"moved": "Here it is", "closed": "Spotify is not open there yet",
              "": "Did not work: use the device icon, bottom right"}
@@ -497,6 +498,7 @@ class LiveView:
         self.log = log or (lambda text: None)
         self.done = threading.Event()
         self.ended = threading.Event()
+        self.tried = False                 # to open the source
         self.why = ""                      # shown on the PSP at the end
         self.err = ""                      # only for the log
         self.room = threading.Condition()
@@ -552,21 +554,23 @@ class LiveView:
                 self.room.wait(seconds)
             return len(self.pace.out) < WINDOW
 
-    def run(self):
-        """In the thread of the connection."""
+    def run(self, before=None):
+        """In the thread of the connection.  before: the last view of this
+        device, which has been told to end."""
         first_in_line(True)
         try:
-            self._run()
+            self._run(before)
         finally:
             first_in_line(False)
 
-    def _run(self):
+    def _run(self, before):
         threads = [threading.Thread(target=self._guard, args=(job,),
                                     daemon=True)
                    for job in (self._read, self._act, self._tell, self._hear)]
         try:
-            self.source.open()
-            for t in threads:
+            threads[0].start()             # so it is noticed when it leaves
+            self._open(before)
+            for t in threads[1:]:
                 t.start()
             self._show()
         except Exception as e:
@@ -580,7 +584,7 @@ class LiveView:
             except (OSError, ValueError):
                 pass
             self.source.heard = time.monotonic() - self.heard_at < 30
-            for thing in (self.sound, self.source):
+            for thing in (self.sound, self.source if self.tried else None):
                 try:
                     if thing is not None:
                         thing.close()
@@ -595,6 +599,45 @@ class LiveView:
                      "%s" % (took, self.count, self.bytes / took / 1000,
                              self.heard, self.why or self.err or
                              "the PSP left"))
+
+    def _open(self, before):
+        """A source can need half a minute when its program starts for the
+        first time (Windows looks it through before).  The PSP gives up after
+        9 s of silence, so it hears something meanwhile.  When it leaves, the
+        source hears that, and stops trying."""
+        ready = threading.Event()
+
+        def wait():
+            words, due = self.source.slow, time.monotonic() + PATIENCE
+            while not ready.wait(max(0.0, min(0.1, due - time.monotonic()))):
+                if self.done.is_set():
+                    self.source.leave()
+                    return
+                if time.monotonic() < due:
+                    continue
+                due += PATIENCE
+                try:
+                    self.pipe.send(STILL_THERE)
+                    if words:
+                        self.pipe.send(SAY, words.encode("ascii", "replace"))
+                        words = ""
+                except (OSError, ValueError):
+                    self.stop()            # it left
+        t = threading.Thread(target=wait, daemon=True)
+        t.start()
+        try:
+            if before is not None:
+                before.ended.wait(6)
+            if not self.done.is_set():
+                self.tried = True
+                self.source.open()
+        except Exception:
+            if not self.done.is_set():     # else nobody waits for it
+                raise
+        finally:
+            ready.set()
+            t.join(3)
+        self.last_in = time.monotonic()    # it had nothing to answer so far
 
     def _over(self, e):
         """The words for the PSP; nothing when it was the PSP that left."""
@@ -950,9 +993,14 @@ class Source:
     """What a live view shows.  Every method may be left out."""
     fps, top = FPS, TOP_FPS            # pictures a second: aim and limit
     heard = False                      # at the end: its sound reached the PSP
+    slow = ""                          # what to say when open() takes long
 
     def open(self):
         pass
+
+    def leave(self):
+        """While open() runs, from another thread: nobody waits for it any
+        more.  close() comes in any case."""
 
     def close(self):
         pass
@@ -1888,6 +1936,11 @@ LATE = 0.12      # the PSP holds this much more sound than picture
 ONE_FILE = ("-protocol_whitelist", "file,pipe", "-format_whitelist",
             "mov,matroska,avi,asf,mpeg,mpegvideo,mpegts,ogg,flv,"
             "mp3,flac,wav,aac")
+# With this ffmpeg shows itself something: a small picture and a tone.
+OWN_PICTURE = ("-f", "lavfi", "-i",
+               "testsrc2=s=64x36:r=24:d=1[out0];sine=d=1[out1]")
+LOOKED_THROUGH = 90.0              # s: Windows looks ffmpeg.exe through before
+#                                    its first start, 25 s on the Toughbook
 QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 AHEAD = getattr(subprocess, "HIGH_PRIORITY_CLASS", 0)    # sound never waits
 
@@ -1904,14 +1957,43 @@ def film_title(path):
     return " ".join(name.split()) or "Movie"
 
 
+def told_by(cmd, seconds, gone, most=1 << 20):
+    """What a program writes to its error output.  None when that takes too
+    long or nobody waits for it any more.  It is ended in any case then."""
+    if gone():
+        return None
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                         creationflags=QUIET)
+    got = []
+
+    def read():
+        with p.stderr:                     # who reads also closes it: the
+            got.append(p.stderr.read(most))    # program can have started
+    t = threading.Thread(target=read, daemon=True)     # another that lives on
+    t.start()
+    end = time.monotonic() + seconds
+    while t.is_alive() and time.monotonic() < end and not gone():
+        t.join(0.1)
+    late = t.is_alive()
+    p.kill()
+    p.wait()
+    return None if late or not got else got[0].decode("utf-8", "replace")
+
+
 class Movies:
     """The films in the media server's folders, and where each was left."""
+    SOON = 40.0                        # s after the PSP came: its browser first
+    WARM = 600.0                       # s: ffmpeg starts quickly for so long
 
     def __init__(self, base, folders, ffmpeg):
         self.folders, self.ffmpeg = folders, ffmpeg      # functions
         self.path = os.path.join(base, "movies_seen.json")
         self.lock = threading.Lock()
         self.length = {}
+        self.down = threading.Event()      # the server ends
+        self.warm_at = 0.0                 # not again before
+        self.later = self.warming = None   # a timer and a thread
 
     def files(self):
         found, seen = [], set()
@@ -1972,16 +2054,69 @@ class Movies:
             except OSError:
                 pass
 
-    def measure(self, path):
+    def soon(self):
+        """The PSP is here: once, a little later, ffmpeg starts for a moment.
+        Its next start is quick then."""
+        with self.lock:
+            if self.later is not None or self.down.is_set():
+                return
+            self.later = threading.Timer(self.SOON, self.warm)
+            self.later.daemon = True
+            self.later.start()
+
+    def warm(self):
+        """The PSP shows the list: ffmpeg starts once now, for a moment, so
+        that the film somebody chooses opens at once."""
+        with self.lock:
+            now = time.monotonic()
+            if now < self.warm_at or self.down.is_set():
+                return
+            self.warm_at = now + self.WARM
+            self.warming = threading.Thread(target=self._warm, daemon=True)
+            self.warming.start()
+
+    def awake(self):
+        """A film starts or ends: ffmpeg needs no start in advance."""
+        with self.lock:
+            self.warm_at = time.monotonic() + self.WARM
+
+    def _warm(self):
+        """Shows itself a picture of its own, never one of the films: such a
+        file can come from a website, and nobody has chosen it yet."""
+        if not self.files():
+            return
+        try:
+            part = Run(self.ffmpeg(), None, 0, MovieSource.RATE, True,
+                       MovieSource.FILM)
+        except (OSError, TypeError):       # there is no ffmpeg
+            return
+        end = time.monotonic() + LOOKED_THROUGH
+        while part.pictures.empty() and time.monotonic() < end and \
+                not self.down.wait(0.1):
+            pass
+        part.close()
+
+    def shutdown(self):
+        """Nothing starts any more, and no ffmpeg stays behind."""
+        with self.lock:
+            self.down.set()
+            later, warming = self.later, self.warming
+        if later is not None:
+            later.cancel()
+        if warming is not None:
+            warming.join(3)
+
+    def measure(self, path, gone=lambda: False):
         """(seconds, has sound) as ffmpeg sees them."""
         if path not in self.length:
             try:
-                text = subprocess.run(
+                text = told_by(
                     [self.ffmpeg(), "-hide_banner", "-nostdin", *ONE_FILE,
-                     "-i", path],
-                    capture_output=True, timeout=20,
-                    creationflags=QUIET).stderr.decode("utf-8", "replace")
-            except (OSError, subprocess.TimeoutExpired, TypeError):
+                     "-i", path], LOOKED_THROUGH,
+                    lambda: gone() or self.down.is_set())
+            except (OSError, TypeError):
+                text = None
+            if text is None:
                 raise Closed("the Toughbook cannot open this film")
             if " Video:" not in text:
                 raise Closed("there is no picture in this file")
@@ -2024,13 +2159,15 @@ def avi_chunks(f):
 
 
 class Run:
-    """One start of ffmpeg, from one place in the film."""
+    """One start of ffmpeg, from one place in the film.  path None: with a
+    picture of its own."""
 
     def __init__(self, ffmpeg, path, at, rate, sound, fps):
         self.fps = fps
+        what = OWN_PICTURE if path is None else (*ONE_FILE, "-i", path)
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-               "-hwaccel", "auto", "-ss", "%.2f" % at, *ONE_FILE,
-               "-i", path, "-map", "0:v:0"]
+               "-hwaccel", "auto", "-ss", "%.2f" % at, *what,
+               "-map", "0:v:0"]
         if sound:
             cmd += ["-map", "0:a:0", "-c:a", "adpcm_ima_wav", "-block_size",
                     "1024", "-ar", str(rate), "-ac", "2"]
@@ -2079,22 +2216,25 @@ class Run:
         finally:
             self._put(self.pictures, None)
             self._put(self.sounds, None)
+            self.proc.stdout.close()
 
     def close(self):
         self.over = True
         self.proc.kill()
         self.proc.wait()
         self.reader.join(2)
-        self.proc.stdout.close()
 
 
 class MovieSource(Source):
     """A film with its sound, in step, that can be stopped and moved in."""
     FPS, FILM = 18, 24                 # by the software, by the picture chip
     RATE = 22050
+    slow = "The first film takes a little longer to start"
 
     def __init__(self, movies, ident, start=None):
         self.movies, self.ident = movies, ident
+        self.left = threading.Event()      # nobody waits for it any more
+        self.opened = False
         self.file = movies.find(ident)
         if self.file is None:
             raise Closed("that film is gone")
@@ -2109,8 +2249,16 @@ class MovieSource(Source):
         self.next = None
 
     def open(self):
-        self.length, self.has_sound = self.movies.measure(self.file)
+        self.length, self.has_sound = self.movies.measure(self.file,
+                                                          self.left.is_set)
+        if self.left.is_set():
+            return
+        self.movies.awake()
         self._from(self.now)
+        self.opened = True
+
+    def leave(self):
+        self.left.set()
 
     def exact(self):
         """As many pictures as the film has; from the next start of ffmpeg
@@ -2134,7 +2282,9 @@ class MovieSource(Source):
             part, self.part = self.part, None
         if part is not None:
             part.close()
-        self.movies.keep(self.ident, self.now, self.length)
+        if self.opened:                    # else it stays as it was
+            self.movies.awake()
+            self.movies.keep(self.ident, self.now, self.length)
 
     def _time(self):
         """Second of the film that is due now, None before it runs."""

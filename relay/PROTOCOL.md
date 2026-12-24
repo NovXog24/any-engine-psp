@@ -41,7 +41,7 @@ Server to PSP:
 | 2 | SOUND | rate/100 (2 bytes), channels (1), 0 (1), samples per channel (2), then per channel start value (2), step (1), 0 (1), then IMA ADPCM, first sample in the high half of each byte |
 | 3 | STATE | `key=value` lines: `kind`, `title`, `url`, `field`, `video`, `at`, `len`, `view` and others; sent when something changed |
 | 4 | SAY | one line to show for a moment; flag 1: something failed |
-| 5 | STILL_THERE | nothing new, but the server is alive (every 2 s at rest) |
+| 5 | STILL_THERE | nothing new, but the server is alive (every 2 s at rest, and while it opens what you asked for) |
 | 6 | BYE | the view is over and why. Without a word the connection just closes, and the PSP comes back by itself |
 | 7 | PATCH | only what changed, see below |
 

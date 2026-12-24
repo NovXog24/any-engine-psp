@@ -19,7 +19,7 @@ A PSP 3000 has a 333 MHz processor, 64 MB of memory, 802.11b Wi-Fi and a browser
 | **Control Spotify and hear it** | The Spotify window fills the PSP. The sound travels over the same link |
 | **Chat with a local AI** | A model on the PC answers through [Ollama](https://ollama.com). A cloud model is possible, and off by default |
 | **Talk instead of typing** (new) | Hold a button and speak. A small speech model on the PC turns it into words, without the internet |
-| **Films and your own music** | The PC plays any format and sends picture and sound |
+| **Films and your own music** | The PC plays all common formats and sends picture and sound |
 | **Install homebrew** | The PC downloads a homebrew ZIP, checks it, unpacks it safely and hands it to the PSP file by file |
 
 Which of these have run on the real PSP so far: see [what is tested, and what is not](#what-is-tested-and-what-is-not).

@@ -62,6 +62,7 @@ there; with `audioop-lts` one Python 3.13 is enough.
 7. **Windows behaves differently from Linux.** Running the server's tests on a real Windows machine showed it. A file that was just written can be refused for a moment.
    An answer is lost when a connection ends with bytes nobody has read. A thread that waits for a connection sleeps on when another thread shuts it down.
    Chrome often creates the file of a canceled download only after it has reported its end. On Linux it always removed that file itself, on Windows not every time.
+   Windows looks a big program such as ffmpeg through before its first start after a restart, on the Toughbook for about 25 seconds. The relay starts it once in advance.
    Asking Windows to start an app (`os.startfile`) can take many seconds. And `chmod` closes nothing there: the rights of the folder do that.
 
 ## Measured numbers
@@ -122,7 +123,7 @@ one then reviewed the result. What they found, worst first (the last four rows a
 | `psp-app/test/units.sh` | settings file under power cuts at every byte; is the WPA2 plugin recognised? |
 | `psp-app/test/build_host.sh`, then `python3 psp-app/test/live6.py` | the app's own C code as a Linux program against the real server, a real Chromium and ffmpeg |
 | `PPSSPP=... python3 psp-app/test/emu6.py` | `EBOOT.PBP` in the emulator against the real server |
-| `python tests/run_all.py` | the server: 410 tests in `relay/` and 11 attacks from outside in `tests/test_attacks.py`, which also check what a new installation contacts by itself |
+| `python tests/run_all.py` | the server: 423 tests in `relay/` and 11 attacks from outside in `tests/test_attacks.py`, which also check what a new installation contacts by itself |
 | `python tests/start_check.py` | the first start from a clean folder, the way a person does it, then a look from outside: what is on, who gets an answer, and does a key that was taken back stay out? |
 
 Most of the server's tests stand beside `relay.py` because they read its files from there. GitHub runs all of them, and the first start, on Ubuntu and on Windows after every change. Nobody sits at that Windows machine: Spotify, the sound and what is on the desktop are stand-ins there.

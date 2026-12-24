@@ -353,7 +353,7 @@ class TestLimits(RelayTestBase):
             with self.assertRaises(ConnectionError):
                 while time.monotonic() < end:
                     s.sendall(b"X-Long: " + b"a" * 8000 + b"\r\n")
-        self.assertLess(sum(took), relay.HEAD_BYTES + 9000)    # one buffer more
+        self.assertEqual(sum(took), relay.HEAD_BYTES)     # and not one more
         self.assertEqual(self.text("GET", "/ping")[0], 200)
 
     def test_a_body_that_never_comes(self):
@@ -768,6 +768,41 @@ class TestKeep(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(data)
         return path
+
+    def test_where_a_game_came_from(self):
+        for host, name in (("dn721609.ca.archive.org", "archive.org"),
+                           ("www.gamebrew.org", "gamebrew.org"),
+                           ("files.example.co.uk", "example.co.uk"),
+                           ("example.org", "example.org"),
+                           ("127.0.0.1", "127.0.0.1"), ("", ""),
+                           # nothing false for odd ones, rather too much
+                           ("Archive.ORG.", "archive.org"),
+                           ("archive.org.example.com", "example.com"),
+                           ("archive.org.ru", "archive.org.ru"),
+                           ("co.uk", "co.uk"), ("toughbook", "toughbook"),
+                           ("me.github.io", "me.github.io"),
+                           ("a.me.itch.io", "me.itch.io"),
+                           ("github.io", "github.io"),
+                           ("10.0.0.0x7", "10.0.0.0x7"),
+                           ("2001:db8::7", "2001:db8::7"),
+                           ("::ffff:10.0.0.7", "::ffff:10.0.0.7"),
+                           (None, ""), (".", ""), ("a..org", ""),
+                           # other letters that look the same, or fold away
+                           ("dn1.\u0430rchive.org", "xn--rchive-2nf.org"),
+                           ("m\u00fcller.example", "xn--mller-kva.example")):
+            self.assertEqual(relay.site_name(host), name)
+        for url, name in (("https://dn1.archive.org:8443/a?b", "archive.org"),
+                          ("http://[2001:db8::7]/", "2001:db8::7"),
+                          ("http://[", ""), ("about:blank", ""),
+                          ("data:text/html,archive.org", "")):
+            self.assertEqual(relay.website(url), name)
+        row = self.games.keep(self.put("a.zip", pack("Cave Story")), "a.zip",
+                              self.cat, "dn721609.ca.archive.org")
+        self.assertEqual((row["author"], row["license_note"]),
+                         ("archive.org", "from archive.org"))
+        row = self.games.keep(self.put("b.zip", pack("Other Story")), "b.zip",
+                              self.cat)
+        self.assertEqual((row["author"], row["license_note"]), ("", ""))
 
     def test_nothing_that_was_there_is_lost(self):
         one = pack("Cave Story")
