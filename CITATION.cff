@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this project, please credit it like this."
+title: "ANY ENGINE: a Sony PSP 3000 as an encrypted wireless screen and controller for a Windows PC"
+type: software
+authors:
+  - family-names: Atkinson
+    given-names: Novid
+    affiliation: Uncommon Eco
+repository-code: "https://github.com/NovXog24/any-engine-psp"
+url: "https://uncommoneco.com"
+license: Apache-2.0
+version: "6.4"
+date-released: "2026-12-24"

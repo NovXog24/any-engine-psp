@@ -1,0 +1,3 @@
+id,title,author,category,size_kb,url,license_note,icon_url
+example1,EXAMPLE Game,EXAMPLE AUTHOR,game,512,https://example.invalid/game.zip,EXAMPLE ROW,
+example2,EXAMPLE App,EXAMPLE AUTHOR,app,128,https://example.invalid/app.zip,EXAMPLE ROW,https://example.invalid/app.png

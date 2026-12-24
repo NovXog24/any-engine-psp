@@ -1,0 +1,129 @@
+name: checks
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:        # by hand: also all tests of the relay on Windows
+permissions:
+  contents: read
+jobs:
+  relay:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - name: ffmpeg for the films, and the kernel setting that Chromium's sandbox needs on this image
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: python tests/run_all.py
+      - name: The first start, then a look from outside
+        run: python tests/start_check.py
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Leave this Python alone on the list, like on a person's PC
+        shell: powershell
+        run: |
+          Get-ChildItem HKLM:\SOFTWARE\Python\PythonCore, HKCU:\SOFTWARE\Python\PythonCore -ErrorAction SilentlyContinue |
+            Where-Object PSChildName -ne '${{ matrix.python }}' | Remove-Item -Recurse
+      - name: Double-click start.bat, Enter to every question, then a look from outside
+        run: python tests/start_check.py
+      - name: It ran with the Python that was asked for
+        shell: powershell
+        run: |
+          $ran = .venv\Scripts\python.exe --version
+          if ($ran -notlike 'Python ${{ matrix.python }}.*') { throw "it ran with $ran" }
+      - name: The firewall rule opens one port for the hotspot and goes away again
+        shell: powershell
+        run: |
+          $name = 'ANY ENGINE relay (PSP hotspot)'
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\firewall-hotspot.ps1
+          if ($LASTEXITCODE -notin 0, 3) { throw "it ended with $LASTEXITCODE" }
+          $rule = Get-NetFirewallRule -DisplayName $name
+          $port = $rule | Get-NetFirewallPortFilter
+          $from = $rule | Get-NetFirewallAddressFilter
+          "$($rule.Direction) $($rule.Action) $($port.Protocol) $($port.LocalPort) at $($from.LocalAddress) from $($from.RemoteAddress)"
+          if ("$($port.Protocol) $($port.LocalPort)" -ne 'TCP 8765' -or $from.LocalAddress -ne '192.168.137.1' -or
+              $from.RemoteAddress -notlike '192.168.137.0/*') { throw 'the rule is not as narrow as it should be' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File windows\firewall-hotspot.ps1 -Undo
+          if (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) { throw 'the rule is still there' }
+          exit 0
+  relay-on-windows:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - run: "python -m pip install --require-hashes --only-binary=:all: -r requirements.lock"
+      - run: python tests/run_all.py
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the PSP app with the official tools
+        run: >-
+          docker run --rm -v "$PWD/psp-app:/src" -w /src
+          pspdev/pspdev@sha256:197b0f4e483ad9d1a24cf43a1656d2bd19ab372666421d181c37d2b5fbb0b945
+          bash build.sh
+      - name: Its import table, which a real PSP needs in order
+        run: python3 psp-app/test/imports.py psp-app/any_engine.elf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: psp-app
+          path: psp-app/EBOOT.PBP
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [relay, windows, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: psp-app
+          path: psp/ANY_ENGINE
+      - run: python3 tools/make_release.py
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "ANY ENGINE ${GITHUB_REF_NAME#v}" --notes-file tools/RELEASE.md --verify-tag

@@ -1,0 +1,42 @@
+# Private: keys, cookies, logs. Never publish these.
+relay/config.json
+relay/config.json.*
+relay/link_keys.json*
+relay/browser-profile*/
+relay/logs/
+relay/card_hosts.txt
+relay/novid_song.place
+relay/novid_sound.muted
+relay/proxies.txt
+config.txt
+PC-AI.html
+SILENCE.html
+*.bak*
+
+# Your own files
+relay/catalog.csv*
+relay/app-update/
+relay/cache/
+relay/music/
+relay/movies/
+relay/movies_seen.json*
+/games/
+/downloads/
+
+# Big files from elsewhere (relay/ears/README.md)
+relay/ears/*.onnx
+relay/ears/tokens.txt
+
+# Made while building and testing
+__pycache__/
+.venv/
+*.o
+psp-app/EBOOT.PBP
+psp-app/PARAM.SFO
+psp-app/any_engine.elf
+psp-app/any_engine.map
+psp-app/*.log
+psp-app/test/bin/
+psp-app/test/live6/
+psp/ANY_ENGINE/
+dist/

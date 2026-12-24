@@ -1,0 +1,12 @@
+--- a/Makefile
++++ b/Makefile
+@@ -11,6 +11,9 @@
+ # use kernel "libc"
+ USE_KERNEL_LIBS = 1
+ 
++# the custom firmware's SDK that lies in this repository
++INCDIR = procfw_sdk_prebuilt/include
++LIBDIR = procfw_sdk_prebuilt/lib
+ LIBS = -lpspsystemctrl_kernel
+ 
+ PSP_FW_VERSION=661

@@ -1,0 +1,26 @@
+--- a/main.c
++++ b/main.c
+@@ -1,16 +1,21 @@
++#include <pspkernel.h>
+ #include <systemctrl.h>
+ #include <string.h>
+ 
+ PSP_MODULE_INFO("wpa2psp", PSP_MODULE_KERNEL, 1, 0);
+ 
++// end of the last byte patchSceNetWpa2() writes: rsn_info, 20 bytes at 0x11DA8
++#define WPA2_PATCH_END 0x11DBC
++
+ static STMOD_HANDLER previous = NULL;
+ 
+ void patchSceNetWpa2(SceModule2 *mod);
+ int mod_handler(SceModule2 *mod){
+-	if (strcmp(mod->modname, "sceNetApctl_Library") == 0){
++	if (strcmp(mod->modname, "sceNetApctl_Library") == 0 && mod->text_size >= WPA2_PATCH_END){
+ 		patchSceNetWpa2(mod);	
+ 	}
+-	return previous(mod);
++	// NULL when no other module set a handler
++	return previous ? previous(mod) : 0;
+ }
+ 
+ int module_start(SceSize args, void *argp){

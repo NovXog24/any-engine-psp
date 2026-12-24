@@ -1,0 +1,3 @@
+# Only for voice typing (add-voice.bat).
+numpy>=2.3
+onnxruntime>=1.23

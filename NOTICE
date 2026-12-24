@@ -1,0 +1,14 @@
+ANY ENGINE
+Copyright 2026 Novid Atkinson
+https://github.com/NovXog24/any-engine-psp
+
+Designed and built by Novid Atkinson.
+If you pass on this work or something built on it, keep this notice (Apache License 2.0, section 4).
+
+The work of other people in here, with versions and licenses, is listed in THIRD_PARTY.md. Their license texts
+are in the folder LICENSES. Two parts have a license of their own:
+
+psp-app/src/dict.h    word list from wordfreq by Robyn Speer, CC BY-SA 4.0
+wpa2psp-patch/        patches for wpa2psp, GPL-3.0
+
+This software is based in part on the work of the Independent JPEG Group.

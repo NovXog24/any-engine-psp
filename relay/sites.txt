@@ -1,0 +1,17 @@
+# Websites for "Add games" and "Find free films" on the PSP and on the Toughbook.
+# kind (games or films)|group|name|since|what it has|address
+games|Free games for the PSP|GameBrew|the PSP list|Action, arcade, puzzle, racing, RPG, shooter, strategy|https://www.gamebrew.org/wiki/List_of_PSP_homebrew_games
+games|Free games for the PSP|PDRoms|since 1998|New homemade games for the PSP and other handhelds|https://pdroms.de/
+games|Play right here in WEB|Newgrounds|since 1995|Action, puzzle, adventure, rhythm, made by players|https://www.newgrounds.com/games
+games|Play right here in WEB|PICO-8 games|maker since 1993|Small, fast games, good with the PSP's buttons|https://www.lexaloffle.com/bbs/?cat=7&carts_tab=1
+games|Play right here in WEB|Addicting Games|free|Over 5000: action, puzzle, sports, arcade|https://www.addictinggames.com/
+games|Play right here in WEB|itch.io|free|Free games that run in the browser|https://itch.io/games/free/html5
+games|Play right here in WEB|Internet Archive|since 1996|Old PC games that start inside the page|https://archive.org/details/softwarelibrary_msdos_games
+games|Old PC games|DOSGames.com|since 1999|2,392 free and shareware games by category|https://www.dosgames.com/
+games|Old PC games|RGB Classic Games|free|Classic DOS games, many play in the page|https://www.classicdosgames.com/
+games|Stories you play|Interactive Fiction Archive|since 1992|Text adventures of every kind|https://ifarchive.org/
+games|Other old machines|Zophar's Domain|public domain|Public domain games sorted by console|https://www.zophar.net/pdroms.html
+films|Old films to keep|Internet Archive|since 1996|Feature films: comedy, horror, science fiction, silent|https://archive.org/details/feature_films
+films|Old films to keep|Library of Congress|screening room|Restored early films, most free to download|https://www.loc.gov/collections/national-screening-room/
+films|Watch right here in WEB|Open Culture|since 2006|4,000+ free films: noir, westerns, silent, documentaries|https://www.openculture.com/freemoviesonline
+films|Watch right here in WEB|Blender Studio|open films|Animated films, free to watch and copy|https://studio.blender.org/films/

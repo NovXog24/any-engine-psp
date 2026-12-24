@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.webp binary
+*.woff2 binary
+psp-app/src/tls/** linguist-vendored
+psp-app/src/tls/novid_tls_config.h -linguist-vendored
+psp-app/src/atlas.h linguist-generated
+psp-app/src/dict.h linguist-generated
+relay/card/nacl.js linguist-vendored
+requirements*.lock linguist-generated

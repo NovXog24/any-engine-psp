@@ -1,0 +1,187 @@
+<!doctype html>
+<!-- Lexend: SIL Open Font License 1.1. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#06060b">
+<meta name="color-scheme" content="dark">
+<title>Add games</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2306060b'/%3E%3Cpath d='M16 7v18M7 16h18' stroke='%23ff4fa3' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Lexend;src:url(data:font/woff2;base64,@FONT@) format("woff2");font-weight:100 900;font-display:block}
+:root{--bg:#06060b;--edge:#ffffff24;--text:#f6f0fa;--soft:#c3b8d6;--pink:#ff4fa3;--rose:#ff8cc8;--mine:linear-gradient(115deg,#d62a80,#7a45ea);--good:#3ddc97;--warn:#ffb547}
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg);scroll-behavior:smooth}
+body{color:var(--text);font:400 19px/1.55 Lexend,system-ui,sans-serif;overflow-wrap:break-word}
+#net{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.wide{position:relative;max-width:1320px;margin:0 auto;padding:0 clamp(20px,3.4vw,48px)}
+header.wide{padding-top:clamp(26px,4.4vw,52px);padding-bottom:42px}
+h1{font-size:clamp(38px,5.6vw,68px);font-weight:650;line-height:1.05;letter-spacing:-.025em}
+#lead{max-width:34em;margin-top:14px;font-size:21px;color:var(--soft)}
+nav{display:flex;gap:10px;margin-top:26px}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--edge);background:#17122ccc;border-radius:16px;padding:13px 26px;font-weight:550;transition:background .15s,border-color .15s}
+button:hover{background:#2a2140;border-color:#ffffff42}
+button[aria-pressed=true],.do{background:var(--mine);border-color:transparent}
+.do:hover{background:var(--mine);filter:brightness(1.12)}
+:focus-visible{outline:3px solid var(--rose);outline-offset:3px}
+.both{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:clamp(28px,4vw,60px);align-items:start;padding-bottom:70px}
+section+section{margin-top:44px}
+h2{font-size:27px;font-weight:620;line-height:1.25;letter-spacing:-.01em}
+.say{color:var(--soft);margin:4px 0 14px}
+.site{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 22px;align-items:center;padding:17px 22px;color:inherit;text-decoration:none;background:#100c1ae6;border:1px solid var(--edge);transition:background .15s,border-color .15s}
+.site+.site{border-top:0}.site:nth-of-type(1){border-radius:20px 20px 0 0}.site:last-child{border-radius:0 0 20px 20px}.site:only-of-type{border-radius:20px}
+.site:hover{background:#231a38f2}
+.site b{font-size:23px;font-weight:620;line-height:1.3}.site b::after{content:'\2197';color:var(--rose);font-weight:500;margin-left:.45em;font-size:.86em}.site i{font-style:normal;color:var(--rose);font-weight:500;white-space:nowrap}
+.site span{grid-column:1/-1;color:var(--soft)}
+aside{position:sticky;top:26px;background:#120e1eee;border:1px solid var(--edge);border-radius:24px;padding:24px}
+#psp{display:flex;gap:11px;align-items:center;margin:2px 0 18px;color:var(--soft)}
+#psp u{width:12px;height:12px;border-radius:50%;background:#756b88;flex:none}#psp.on u{background:var(--good)}
+aside h3{font-size:20px;font-weight:600;margin:24px 0 6px}
+aside ul{list-style:none;padding:0}aside li{padding:9px 0;border-top:1px solid #ffffff16}aside li:first-child{border:0}
+.new{border-radius:18px;padding:17px 19px;margin-bottom:12px;background:var(--mine);font-weight:500}.new.no{background:#2b1f12;border:1px solid #ffb54766}
+.new small{display:block;font-size:17px;font-weight:400;margin-top:4px;color:#ffe6f3}.new.no small{color:#ffdca6}
+.offer{display:grid;gap:10px;padding:8px 0 14px}.offer+.offer{border-top:1px solid #ffffff16;padding-top:14px}.offer button{padding:10px 18px;justify-self:start}
+#lost{margin-bottom:20px;color:var(--warn)}
+[hidden]{display:none!important}
+@media (max-width:980px){.both{grid-template-columns:minmax(0,1fr)}aside{position:static;grid-row:1}}
+@media (max-width:560px){.site{padding:15px 16px}.site i{grid-column:1/-1;grid-row:2}nav button{flex:1;padding:13px 8px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<canvas id="net" aria-hidden="true"></canvas>
+<header class="wide">
+<h1 id="title">Add games</h1>
+<p id="lead"></p>
+<nav><button type="button" id="games" aria-pressed="true">Games</button><button type="button" id="films" aria-pressed="false">Movies</button></nav>
+</header>
+<div class="wide both">
+<main id="list"></main>
+<aside aria-live="polite">
+<h2>Your PSP</h2>
+<p id="psp"><u></u><span>Looking for it</span></p>
+<p id="lost" hidden></p>
+<div id="news"></div>
+<div id="offers"></div>
+<div id="mine"></div>
+</aside>
+</div>
+<script>
+'use strict';
+(function () {
+var $ = function (id) { return document.getElementById(id); }, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+var tab = location.hash === '#movies' ? 'films' : 'games', last = 0, sites = '', data = null, pulse = function () {};
+var LEAD = {
+  games: ['Pick a website and download a PSP game there. It shows up here, and one tap puts it onto your PSP\u2019s list.',
+    'Pick a website and download a PSP game there. It goes onto your PSP\u2019s list by itself.'],
+  films: ['Pick a website and download a film there. It shows up here, and one tap puts it with your films: on this computer and on your PSP, under MOVIES.',
+    'Pick a website and download a film there. It goes to your films by itself: on this computer and on your PSP, under MOVIES.']};
+/* the groups of sites.txt are worded for the PSP; here they stand on a computer */
+var GROUP = {
+  'Free games for the PSP': ['Free games for your PSP', 'Made by fans, free to download.'],
+  'Play right here in WEB': ['Play in the browser', 'Nothing to download. On your PSP they are under GAMES, ADD GAMES.'],
+  'Old PC games': ['Old PC games', 'For this computer. Many of them play right in the page.'],
+  'Stories you play': ['Stories you play', 'You read, you type what to do next.'],
+  'Other old machines': ['Games for other old machines', ''],
+  'Old films to keep': ['Old films to keep', 'Free to download.'],
+  'Watch right here in WEB': ['Watch in the browser', 'On your PSP they are under MOVIES.']};
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+
+function draw() {
+  $('title').textContent = document.title = tab === 'games' ? 'Add games' : 'Find movies';
+  $('lead').textContent = LEAD[tab][data && data.alone ? 1 : 0];
+  $('games').setAttribute('aria-pressed', tab === 'games'); $('films').setAttribute('aria-pressed', tab === 'films');
+  if (!data) return;
+  var list = $('list'), open = {}; list.textContent = '';
+  data.sites.forEach(function (r) {
+    if (r[0] !== tab || !/^https?:\/\//.test(r[5])) return;
+    var g = open[r[1]], w = GROUP[r[1]] || [r[1], ''];
+    if (!g) { g = open[r[1]] = el('section'); g.append(el('h2', '', w[0]), el('p', 'say', w[1])); list.append(g); }
+    var a = el('a', 'site'); a.href = r[5]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.append(el('b', '', r[2]), el('i', '', r[3]), el('span', '', r[4])); g.append(a);
+  });
+  side();
+}
+function ago(s) { return s < 90 ? 'Connected now' : s < 5400 ? 'Last seen ' + Math.round(s / 60) + ' minutes ago' : s < 129600 ? 'Last seen ' + Math.round(s / 3600) + ' hours ago' : 'Last seen ' + Math.round(s / 86400) + ' days ago'; }
+function side() {
+  var s = data.psp ? (Date.now() - Date.parse(data.psp)) / 1000 : -1;
+  $('psp').className = s >= 0 && s < 90 ? 'on' : '';
+  $('psp').lastChild.textContent = s < 0 ? 'Not seen since the server started' : ago(s);
+  var mine = $('mine'); mine.textContent = '';
+  if (tab === 'games') {
+    mine.append(el('h3', '', data.games.length ? 'On its list' : 'Nothing on its list yet'));
+    if (data.games.length) { var u = el('ul'); data.games.slice().reverse().slice(0, 12).forEach(function (t) { u.append(el('li', '', t)); }); mine.append(u); }
+    else mine.append(el('p', 'say', 'Your first download shows up here.'));
+  }
+  var off = $('offers'); off.textContent = '';
+  data.offers.filter(function (o) { return (o.what === 'film') === (tab === 'films'); }).forEach(function (o, i) {
+    if (!i) off.append(el('h3', '', 'Already in your Downloads'));
+    var d = el('div', 'offer'), b = el('button', 'do', o.what === 'film' ? 'Put it in my films' : 'Put it on my PSP\u2019s list');
+    b.type = 'button'; b.onclick = function () { b.disabled = true; b.textContent = 'One moment'; ask(o.name); };
+    d.append(el('span', '', o.title), b); off.append(d);
+  });
+}
+function came(x) {
+  var d = el('div', x.what === 'no' ? 'new no' : 'new');
+  if (x.what === 'game') d.append(x.title + ' is on your PSP\u2019s list.', el('small', '', 'On the PSP: open GAMES, choose it, press \u00d7.'));
+  else if (x.what === 'film') d.append(x.title + ' is with your films.', el('small', '', 'On the PSP: open MOVIES.'));
+  else d.append(x.title, el('small', '', x.why === 'not a PSP game' ? 'Not a PSP game. It stays in your Downloads folder.' : 'That did not work: ' + x.why));
+  $('news').prepend(d); while ($('news').children.length > 4) $('news').lastChild.remove();
+  if (x.what !== 'no') pulse();
+}
+function show(d) {
+  $('lost').hidden = true;
+  d.news.forEach(function (x) { if (x.n > last) { last = x.n; if (data) came(x); } });
+  data = d; var now = JSON.stringify(d.sites); if (now !== sites) { sites = now; draw(); } else side();
+}
+function lost() { $('lost').textContent = 'The PSP server on this computer is not answering. This page comes back by itself.'; $('lost').hidden = false; }
+var due = 0;
+function ask(take) {
+  clearTimeout(due);
+  fetch('/local/add?n=' + last, {method: take ? 'POST' : 'GET', cache: 'no-store', headers: {'X-Novid-Local': '1'}, body: take ? JSON.stringify({take: take}) : undefined})
+    .then(function (r) { return r.json(); }).then(function (d) { if (d.sites) show(d); else if (take) ask(); }).catch(lost)
+    .then(function () { clearTimeout(due); due = setTimeout(ask, document.hidden ? 8000 : 2500); });
+}
+document.addEventListener('visibilitychange', function () { if (!document.hidden) ask(); });
+$('games').onclick = function () { tab = 'games'; history.replaceState(null, '', '#'); draw(); };
+$('films').onclick = function () { tab = 'films'; history.replaceState(null, '', '#movies'); draw(); };
+
+/* the network behind: points on a sphere of four dimensions, turning slowly */
+(function () {
+  var cv = $('net'), c = cv.getContext('2d'), N = 84, W, H, P = [], E = [], J = [], S = [], heat = new Float32Array(N), sparks = [], turn = 2, was = 0, i;
+  function g() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(6.2832 * Math.random()); }
+  function far(a, b) { var s = 0; for (var i = 0; i < 4; i++) s += (a[i] - b[i]) * (a[i] - b[i]); return s; }
+  while (P.length < N) {
+    var best = null, most = -1;
+    for (var k = 0; k < 12; k++) { var p = [g(), g(), g(), g()], l = Math.sqrt(far(p, [0, 0, 0, 0])), d = 9; for (i = 0; i < 4; i++) p[i] /= l; P.forEach(function (q) { d = Math.min(d, far(p, q)); }); if (d > most) { most = d; best = p; } }
+    P.push(best); J.push([]); S.push([0, 0, 0, 0]);
+  }
+  P.forEach(function (p, i) { P.map(function (q, j) { return [far(p, q), j]; }).sort(function (a, b) { return a[0] - b[0]; }).slice(1, 5).forEach(function (n) { if (J[i].indexOf(n[1]) < 0) { J[i].push(n[1]); J[n[1]].push(i); E.push([i, n[1]]); } }); });
+  function dot(rgb) { var s = document.createElement('canvas'), x, f; s.width = s.height = 64; x = s.getContext('2d'); f = x.createRadialGradient(32, 32, 0, 32, 32, 32); f.addColorStop(0, '#fff'); f.addColorStop(.16, 'rgba(' + rgb + ',.95)'); f.addColorStop(.4, 'rgba(' + rgb + ',.22)'); f.addColorStop(1, 'rgba(' + rgb + ',0)'); x.fillStyle = f; x.fillRect(0, 0, 64, 64); return s; }
+  var pink = dot('255,79,163'), violet = dot('139,92,246');
+  function size() { W = cv.width = innerWidth; H = cv.height = innerHeight; if (calm) frame(0); }
+  function spark(a, h) { var b = J[a][Math.floor(Math.random() * J[a].length)]; if (sparks.length < 60) sparks.push({a: a, b: b, t: 0, h: h}); heat[a] = 1; }
+  pulse = function () { for (var i = 0; i < 14; i++) spark(Math.floor(Math.random() * N), 5); };
+  function frame(now) {
+    if (!calm) requestAnimationFrame(frame);
+    if (now - was < 48 && !calm) return;
+    var dt = Math.min(.12, (now - was) / 1000); was = now; turn += dt * .09;
+    if (Math.random() < dt * 1.4) spark(Math.floor(Math.random() * N), 3);
+    var ca = Math.cos(turn), sa = Math.sin(turn), cb = Math.cos(turn * .61), sb = Math.sin(turn * .61), R = Math.min(W * .4, H * .52), X = W > 980 ? W * .74 : W * .6, Y = H * .3, i;
+    for (i = 0; i < N; i++) { var p = P[i], x = p[0] * ca - p[3] * sa, w = p[0] * sa + p[3] * ca, y = p[1] * cb - p[2] * sb, z = p[1] * sb + p[2] * cb, f = 1.5 / (2.15 - w), v = 2.9 / (3.7 - z * f); S[i][0] = X + x * f * v * R; S[i][1] = Y + y * f * v * R; S[i][2] = Math.max(.12, Math.min(1, (z * f + 1.7) / 3)); S[i][3] = f * v; heat[i] *= Math.pow(.2, dt); }
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = '#06060b'; c.fillRect(0, 0, W, H); c.globalCompositeOperation = 'lighter';
+    var h = c.createRadialGradient(X, Y, 0, X, Y, R * 1.9); h.addColorStop(0, 'rgba(214,42,128,.20)'); h.addColorStop(.45, 'rgba(110,52,200,.09)'); h.addColorStop(1, 'rgba(60,20,120,0)'); c.fillStyle = h; c.fillRect(0, 0, W, H);
+    for (var lv = 0; lv < 5; lv++) { c.beginPath(); for (i = 0; i < E.length; i++) { var a = S[E[i][0]], b = S[E[i][1]]; if (Math.min(4, Math.floor((a[2] + b[2]) * 2.5)) !== lv) continue; c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); } c.strokeStyle = 'rgba(' + (150 + lv * 12) + ',' + (84 + lv * 5) + ',' + (226 - lv * 10) + ',' + (.05 + lv * .085) + ')'; c.lineWidth = .7 + lv * .3; c.stroke(); }
+    for (i = sparks.length; i--;) { var s = sparks[i], A = S[s.a], B = S[s.b]; s.t += dt * 2.1; if (s.t >= 1) { heat[s.b] = 1; sparks.splice(i, 1); if (s.h > 1) spark(s.b, s.h - 1); continue; } var x1 = A[0] + (B[0] - A[0]) * s.t, y1 = A[1] + (B[1] - A[1]) * s.t; c.globalAlpha = .9; c.drawImage(pink, x1 - 8, y1 - 8, 16, 16); }
+    for (i = 0; i < N; i++) { var q = S[i], r = (4.4 + (i % 7 === 0 ? 4 : 0) + heat[i] * 9) * q[3] * 1.6; c.globalAlpha = Math.min(1, .22 + q[2] * .6 + heat[i] * .4); c.drawImage(heat[i] > .15 || i % 5 === 0 ? pink : violet, q[0] - r, q[1] - r, r * 2, r * 2); }
+  }
+  addEventListener('resize', size); size(); if (!calm) requestAnimationFrame(frame);
+}());
+draw(); ask();
+}());
+</script>
+</body>
+</html>
