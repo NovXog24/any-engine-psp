@@ -143,6 +143,7 @@ class Base(t.LinkTestBase):
         ident, key = self.srv.relay.keys.add("app")
         a = App(self.port, ident if own else "", key if own else "", t.KEY, **dict(self.env, **env))
         self.addCleanup(lambda: a.p.poll() is None and a.close())
+        a.ident = ident
         a.until(lambda s: s["net"] >= 5 and s["what"].startswith("Connected"), 15)
         time.sleep(2.2)                        # the splash (longer when the test computer is busy)
         return a
@@ -918,7 +919,7 @@ class Patched(DeskViews):
         move(a, 440, 250)
         time.sleep(6.5)                                   # the help line goes
         self.alike(a, "start")
-        view = next(iter(self.srv.relay.views.values()))
+        view = self.srv.relay.views[a.ident]              # not that of a chip that failed before
         n = view.count - view.patched
         for i in range(25):
             sheet.words = "abc def ghi jkl mno pqr stu"[:i]
@@ -947,8 +948,13 @@ class Patched(DeskViews):
         rate = (s1["shown"] - s0["shown"]) / (time.monotonic() - t0)
         self.alike(a, "wild")
         self.assertEqual(a.state()["asked"], 0)
-        with view.room:                                   # one that does not fit onto what the PSP has
-            view.number += 3
+        pack = view.patches.pack
+        def not_onto_this(image, want, number):           # one that does not fit onto what the PSP has
+            data = pack(image, want, number + 3)
+            if data:
+                view.patches.pack = pack
+            return data
+        view.patches.pack = not_onto_this
         sheet.words = "lost"
         sheet.news += 1
         a.until(lambda s: s["asked"] == 1, 3)
@@ -965,7 +971,7 @@ class Patched(DeskViews):
         sheet.news += 1                                   # a desk's first look always brings a picture
         a.tap(CROSS)                                      # the same tile
         a.until(lambda s: s["state"] == ON and s["have"], 15)
-        view = next(iter(self.srv.relay.views.values()))
+        view = self.srv.relay.views[a.ident]
         self.assertIsNotNone(view.patches)
         time.sleep(6.5)
         self.alike(a, "again", 12)

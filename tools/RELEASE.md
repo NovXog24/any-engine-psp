@@ -11,4 +11,4 @@ Use a Sony PSP as an encrypted wireless screen and controller for a Windows PC, 
 
 **What is tested:** picture, sound, web and chat run on my own PSP 3000 with app version 6.2. The version here, 6.4, passed its tests as a program on Linux and in the PPSSPP emulator, but has not run on a real PSP yet. If you try it, please [tell me what happened](https://github.com/NovXog24/any-engine-psp/issues).
 
-GitHub built these files from the code in this repository, after the tests on Linux and a first start on Windows had passed. Check it yourself: `gh attestation verify any-engine.zip --repo NovXog24/any-engine-psp`
+GitHub built these files from the code in this repository, after the tests on Linux and Windows had passed. Check it yourself: `gh attestation verify any-engine.zip --repo NovXog24/any-engine-psp`

@@ -157,32 +157,43 @@ class TestStart(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def first_words(self):
+        """What relay.py says as a program of its own, until it has named the
+        app it hands out."""
+        p = subprocess.Popen(
+            [sys.executable, "-u", "-W", "ignore",
+             os.path.join(relay.HERE, "relay.py")],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        late = threading.Timer(12, p.terminate)
+        late.start()
+        said = ""
+        try:
+            for line in p.stdout:
+                said += line
+                if "sha256" in line:
+                    break
+        finally:
+            late.cancel()
+            p.terminate()
+            p.wait(10)
+            p.stdout.close()
+        return said
+
     def test_secrets_stay_out_of_a_log(self):
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        with open(self.path, "w") as f:
-            json.dump({"port": port, "web_enabled": True}, f)
         top = os.path.join(self.tmp.name, "app-update")
         os.mkdir(top)
         data = pack("ANY Engine v7.1", "PSP/GAME/ANY_ENGINE/EBOOT.PBP")
         with open(os.path.join(top, "ANY_ENGINE_7.1.zip"), "wb") as f:
             f.write(data)
-        p = subprocess.Popen(
-            [sys.executable, "-u", "-W", "ignore",
-             os.path.join(relay.HERE, "relay.py")],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        try:
-            end, said = time.monotonic() + 20, ""
-            threading.Timer(12, p.terminate).start()
-            for line in p.stdout:
-                said += line
-                if "sha256" in line or time.monotonic() > end:
-                    break
-        finally:
-            p.terminate()
-            p.wait(10)
-            p.stdout.close()
+        for _ in range(5):        # the free port can be gone a moment later
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            with open(self.path, "w") as f:
+                json.dump({"port": port, "web_enabled": True}, f)
+            said = self.first_words()
+            if "The port %d of this computer is taken" % port not in said:
+                break
         with open(self.path) as f:
             cfg = json.load(f)
         self.assertTrue(cfg["pairing_key"] and cfg["web_pin"])

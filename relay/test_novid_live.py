@@ -1605,7 +1605,7 @@ class TestMovies(LinkTestBase):
     def test_no_start_in_advance_beside_a_film(self):
         films = self.srv.relay.movies
         film = live.MovieSource(films, films.files()[0][0])
-        with mock.patch.object(live.Movies, "_warm") as warm:
+        with mock.patch.object(films, "_warm") as warm:
             film.open()
             films.warm()                   # somebody else looks at the list
             film.close()
@@ -1652,15 +1652,16 @@ class TestMovies(LinkTestBase):
         self.assertEqual(films.length, {})
 
     def test_it_is_awake_before_anybody_opens_the_list(self):
-        with mock.patch.object(live.Movies, "SOON", 0.3), \
-                mock.patch.object(live.Movies, "_warm") as warm:
+        films = self.srv.relay.movies
+        with mock.patch.object(films, "SOON", 2.0), \
+                mock.patch.object(films, "_warm") as warm:
             self.assertEqual(self.req("GET", "/ping")[0], 200)  # not the PSP
-            time.sleep(0.6)
-            warm.assert_not_called()
+            self.assertIsNone(films.later)
             for _ in range(3):
                 self.assertEqual(self.psp().ask("GET", "/ping")[0], 200)
             warm.assert_not_called()               # its browser goes first
-            time.sleep(0.6)
+            self.wait(lambda: warm.called)
+            time.sleep(0.5)
             warm.assert_called_once()
 
     def test_goes_on_where_it_was_left(self):

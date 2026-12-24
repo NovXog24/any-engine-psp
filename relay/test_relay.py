@@ -95,7 +95,7 @@ class RelayTestBase(unittest.TestCase):
         self.addCleanup(t.join, 5)
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
-        self.addCleanup(self.srv.relay.web.shutdown)   # stops Chrome, if any
+        self.addCleanup(self.srv.relay.shutdown)       # as main() ends it
 
     def req(self, method, path, body=None, key=KEY, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
